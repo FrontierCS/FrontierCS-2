@@ -26,10 +26,11 @@ small and treat a refused transfer as a failed one; never assume a partial
 download is complete.
 
 Do CPU-side editing, syntax checks and small tests in `/workspace` before
-allocating GPU time. Then create a runner of the task's type:
+allocating GPU time. Then create a runner of the task's type and GPU count, which
+`frontier-gpu quota` shows as `gpu_type` and `gpu_count`:
 
 ```bash
-frontier-gpu create --type H100 --count 1 --seconds 300
+frontier-gpu create --type H100 --seconds 300
 frontier-gpu status gpurunner_...
 ```
 

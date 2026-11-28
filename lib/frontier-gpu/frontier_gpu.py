@@ -13,9 +13,10 @@ import sys
 import tempfile
 import time
 
-# The session on the runners, and their GPU's type, which the agent's command sets.
+# The session on the runners, and their GPUs' type and count, which the agent's command sets.
 GRANT = os.environ['FRONTIER_GPU_GRANT']
 GPU_TYPE = os.environ['FRONTIER_GPU_TYPE']
+GPU_COUNT = int(os.environ.get('FRONTIER_GPU_COUNT', '1'))
 HOME = Path('/workspace/.frontier-gpu')
 RUNNERS = HOME / 'runners.json'
 WORKSPACE = Path('/workspace')
@@ -129,7 +130,7 @@ def last(reply):
 
 def view(reply):
     shown = {'runner_id': runner_id(reply['lease']), 'state': reply['state'],
-             'gpu_type': GPU_TYPE, 'gpu_count': 1, 'elapsed_seconds': reply['elapsed_seconds'],
+             'gpu_type': GPU_TYPE, 'gpu_count': GPU_COUNT, 'elapsed_seconds': reply['elapsed_seconds'],
              'remaining': reply['remaining']}
     if reply.get('failure'):
         shown['failure'] = reply['failure']
@@ -263,8 +264,9 @@ def tree_bytes(source):
 def create(args):
     if args.gpu_type != GPU_TYPE:
         raise GpuError(f"this task's runners are of type {GPU_TYPE}: give --type {GPU_TYPE}")
-    if args.count != 1:
-        raise GpuError('a runner has one GPU: give --count 1')
+    if args.count != GPU_COUNT:
+        raise GpuError(f"this task's runners have {GPU_COUNT} GPU{'s' if GPU_COUNT > 1 else ''}: "
+                       f'give --count {GPU_COUNT}')
     held = grant()
     most = held['instance_seconds']
     if not 0 < args.seconds <= most:
@@ -429,6 +431,7 @@ def quota(args):
         return {'limit': limit, 'used': None if limit is None else limit - rest, 'remaining': rest}
     print(json.dumps({
         'gpu_type': GPU_TYPE,
+        'gpu_count': GPU_COUNT,
         'runners_at_a_time': held['instances'],
         'runners_open_now': held['instances'] - remaining['instances'],
         'max_runner_seconds': held['instance_seconds'],
@@ -449,7 +452,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest='operation', required=True)
     made = sub.add_parser('create')
     made.add_argument('--type', required=True, dest='gpu_type')
-    made.add_argument('--count', type=int, default=1)
+    made.add_argument('--count', type=int, default=GPU_COUNT)
     made.add_argument('--seconds', type=int, required=True)
     made.add_argument('--idempotency-key', default=None)
     made.set_defaults(run=create)

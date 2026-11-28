@@ -158,8 +158,9 @@ XEON_8375C = "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz"
 GPU_RUNNER = {"cpu_millis": 8000, "memory_bytes": 64 * GiB}
 
 # The GPUs that an agent's runners may have, by the name of FrontierCS's `[gpu.agent]`
-# `allowed_types`.
+# `allowed_types`, and how many of one a runner may have.
 GPU_TYPES = {"H100": H100, "A100-80GB": A100_80}
+AGENT_GPU_COUNTS = [1, 2]
 
 # The role of the agent's GPU runners, and the agent's session on them.
 GPU_RUNNER_ROLE = "gpu_runner"
@@ -168,7 +169,7 @@ GPU_GRANT = "gpu"
 # The directory of `frontier-gpu`, the agent's command line for its GPU runners, with FrontierCS's
 # commands over the session's functions, `sandboxctl call gpu.<op>`; of the skill that tells the
 # agent how to use it; and of the recipe that adds both to the agent's image, which it names
-# `agent-base`. The program reads its session's name and its runners' GPU type from the
+# `agent-base`. The program reads its session's name and its runners' GPU type and count from the
 # environment that the agent's command sets.
 FRONTIER_GPU = "//lib/frontier-gpu"
 
@@ -428,18 +429,18 @@ def _route(role, entries, models, microusd):
             .format(role, ", ".join(["`" + entry["api"] + "`" for entry in split])))
     return [entry for entry in kept if entry["models"]] + split
 
-def _harness(base, needs, gpu_type, model_routes, model_budget, env):
+def _harness(base, needs, gpu, model_routes, model_budget, env):
     """The agent role of `AGENT`, a harness, on `MODEL`.
 
     Its image is the harness's layer on `base`. Its programs reach `model_routes` besides the
     harness's own route, under `model_budget` where it is given, which counts only their models,
-    and `env` is added to its command's environment. With `gpu_type`, the type of the GPU of the
-    agent's runners, `base` holds `frontier-gpu`, the agent's command also sets what it reads,
+    and `env` is added to its command's environment. With `gpu`, the type and count of the GPUs of
+    the agent's runners, `base` holds `frontier-gpu`, the agent's command also sets what it reads,
     and its prompt says to use it."""
     if MODEL == None:
         fail("`--arg model` is not given, and the agent is `{}`: give the model it works on".format(AGENT))
     entry = HARNESSES[AGENT]
-    prompt = PROMPT_START + (GPU_PROMPT if gpu_type else "") + PROMPT_END
+    prompt = PROMPT_START + (GPU_PROMPT if gpu else "") + PROMPT_END
     if AGENT not in ["codex", "claude-code"]:
         prompt = "Read your grant guide with `/.pumpkin/bin/sandboxctl ops --text`.\n\n" + prompt
     harness = entry["function"](
@@ -451,8 +452,8 @@ def _harness(base, needs, gpu_type, model_routes, model_budget, env):
         finalize_grace_seconds = FINALIZE_GRACE_SECONDS,
         **entry["keywords"]
     )
-    if gpu_type:
-        env = env + ["FRONTIER_GPU_GRANT=" + GPU_GRANT, "FRONTIER_GPU_TYPE=" + gpu_type]
+    if gpu:
+        env = env + ["FRONTIER_GPU_GRANT=" + GPU_GRANT, "FRONTIER_GPU_TYPE=" + gpu["type"], "FRONTIER_GPU_COUNT=" + str(gpu["count"])]
     agent = harness["runtime"]["agent"]
     if AGENT == "claude-code":
         agent = agent | {"prepend_grant_help": True}
@@ -503,19 +504,24 @@ def _runner(name, image, user, machine, assets = [], pod = {}):
     }
     return role | {"assets": assets} if assets else role
 
-def _gpu_type(agent, agent_lease):
-    """The FrontierCS type of the GPU of the agent's runners, which `frontier-gpu` names, or none.
+def _agent_gpu(agent, agent_lease):
+    """The FrontierCS type and count of the GPUs of the agent's runners, or none.
 
-    Refuses an agent with a GPU of its own, and runners with no GPU of `GPU_TYPES`."""
+    `frontier-gpu` names both. Refuses an agent with a GPU of its own, and runners with no GPU of
+    `GPU_TYPES`, or a count not of `AGENT_GPU_COUNTS`."""
     if "gpu" in agent:
         fail("`agent` has a `gpu`: the agent leases its GPU runners, so give the GPU in `agent_lease`'s `machine`")
     if agent_lease == None:
         return None
-    types = [name for name, gpu in GPU_TYPES.items() if gpu == agent_lease["machine"].get("gpu")]
+    leased = agent_lease["machine"].get("gpu") or {}
+    types = [name for name, gpu in GPU_TYPES.items() if gpu["model"] == leased.get("model")]
     if not types:
         fail("`agent_lease`'s `machine` has no GPU that an agent leases: give it a `gpu` of {}"
             .format(", ".join(GPU_TYPES.keys())))
-    return types[0]
+    if leased.get("count") not in AGENT_GPU_COUNTS:
+        fail("`agent_lease`'s `machine` has a `gpu` of count {}: give a count of {}"
+            .format(leased.get("count"), " or ".join([str(c) for c in AGENT_GPU_COUNTS])))
+    return {"type": types[0], "count": leased["count"]}
 
 def _check_judge_lease(name, lease, timeouts):
     """Judge lease `name`, `lease`, once checked.
@@ -710,8 +716,8 @@ def fcs_task(
       display_name: the task's name: `display_name`.
       category: the task's category, of `CATEGORIES`: the folder that holds it, where one does.
       agent_lease: the GPU runners that a harness agent leases, from `[gpu.agent]`: the
-        `machine`, of a GPU of `GPU_TYPES` (`allowed_types`) and `gpu_parent_resources.agent`'s
-        size, else `GPU_RUNNER`'s; `instances` (`max_instances`), `instance_seconds`
+        `machine`, of `AGENT_GPU_COUNTS` GPUs of a model of `GPU_TYPES` (`allowed_types`) and
+        `gpu_parent_resources.agent`'s size, else `GPU_RUNNER`'s; `instances` (`max_instances`), `instance_seconds`
         (`max_instance_seconds`), `cumulative_seconds` (`max_gpu_seconds`), `commands`
         (`[network.audit]`'s `ssh_session_budgets.agent`) and `transfer_bytes`
         (`max_ssh_bytes_per_direction`). The runners are a role `gpu_runner`, on the agent's
@@ -782,7 +788,7 @@ def fcs_task(
     _text("`display_name`", display_name, "give the source's `display_name`")
     if category != None and category not in CATEGORIES:
         fail("`category` is `{}`: give one of {}".format(category, ", ".join(["`" + c + "`" for c in CATEGORIES])))
-    gpu_type = _gpu_type(agent, agent_lease)
+    gpu = _agent_gpu(agent, agent_lease)
     routes = {"agent": agent_model_routes, "train_judge": judge_model_routes, "final_judge": judge_model_routes}
     unknown = [role for role in model_budgets if role not in routes]
     if unknown:
@@ -846,7 +852,7 @@ def fcs_task(
             runner = agent_runner_image(base) if agent_runner_image else base
             gpu_roles = [_runner(GPU_RUNNER_ROLE, runner, AGENT_USER, agent_lease["machine"], assets = agent_lease.get("assets", []))]
             gpu_grants = [_session(GPU_GRANT, GPU_RUNNER_ROLE, agent_lease, "Use frontier-gpu to run your benchmarks on a leased GPU.")]
-        agent_role = _harness(agent_image, agent, gpu_type, agent_model_routes, model_budgets.get("agent"), agent_env)
+        agent_role = _harness(agent_image, agent, gpu, agent_model_routes, model_budgets.get("agent"), agent_env)
     elif AGENT == "reference":
         driver = reference_image() if reference_image else images["train"]
         agent_role = _reference(driver, reference_patch, noop_patch_file, deadline_seconds)
