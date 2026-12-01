@@ -97,7 +97,7 @@ Then check a task and run it with the reference agent, which submits the task's 
 solution and needs no model. `<name>` is a directory of `tasks/`:
 
 ```console
-$ git clone --branch pumpkin https://github.com/FrontierCS/FrontierCS-2.git && cd FrontierCS-2
+$ git clone https://github.com/FrontierCS/FrontierCS-2.git && cd FrontierCS-2
 $ ./pumpkin check tasks/<name>/task.star --arg agent=reference
 $ ./pumpkin run tasks/<name>/task.star --arg agent=reference --wait
 ```
