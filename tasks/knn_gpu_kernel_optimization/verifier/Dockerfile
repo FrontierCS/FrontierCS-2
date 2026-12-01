@@ -66,7 +66,7 @@ RUN ln --symbolic "$(command -v python3)" /opt/frontier/runtime-python \
 ENV HOME=/frontier PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# The judge with this port's evaluator and worker (`eval/`), which compute the quality metrics
+# The judge with this task's evaluator and worker (`eval/`), which compute the quality metrics
 # themselves from the outputs that the worker returns, where the source's worker computes them.
 # It is the judge of both modes.
 FROM common AS judge-eval
@@ -89,7 +89,7 @@ COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 RUN python3 -B -c "import sys; sys.path.insert(0, '/opt/frontier/task'); from evaluator import validate_data_manifest; validate_data_manifest('/opt/frontier/task/data_manifest.json', '/data', ['sift', 'gist'])"
 USER 65532:65532
 
-# The final judge's image: the judge with this port's evaluator and worker.
+# The final judge's image: the judge with this task's evaluator and worker.
 FROM common AS eval
 COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
 RUN python3 -B -c "import sys; sys.path.insert(0, '/opt/frontier/task'); from evaluator import validate_data_manifest; validate_data_manifest('/opt/frontier/task/data_manifest.json', '/data', ['sift', 'gist'])"

@@ -1,4 +1,4 @@
-"""Make one exact Lloyd k-means step on one H100 faster than the naive starter, ported from FrontierCS."""
+"""Make one exact Lloyd k-means step on one H100 faster than the naive starter."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "PYTORCH_KERNEL_AGENT", "fcs_task", "paper")
 

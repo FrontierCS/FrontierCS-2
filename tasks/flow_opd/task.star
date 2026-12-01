@@ -1,4 +1,4 @@
-"""Implement the trajectory sampler of an on-policy distillation trainer that teaches Stable Diffusion 3.5 to render text, ported from FrontierCS."""
+"""Implement the trajectory sampler of an on-policy distillation trainer that teaches Stable Diffusion 3.5 to render text."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "artifacts", "fcs_task", "paper")
 

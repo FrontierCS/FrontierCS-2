@@ -1,4 +1,4 @@
-"""Implement the differentiable population statistics that post-train an image generator against Frechet distances, ported from FrontierCS."""
+"""Implement the differentiable population statistics that post-train an image generator against Frechet distances."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
 

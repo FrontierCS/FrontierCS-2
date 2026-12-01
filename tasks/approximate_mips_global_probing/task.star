@@ -1,4 +1,4 @@
-"""Generate FARGO's global probing sequence and stopping rule for approximate maximum-inner-product search, ported from FrontierCS."""
+"""Generate FARGO's global probing sequence and stopping rule for approximate maximum-inner-product search."""
 
 load("//lib/fcs.star", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

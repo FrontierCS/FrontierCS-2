@@ -1,4 +1,4 @@
-"""Implement Dynamic Tanh as the replacement for every LayerNorm in a ViT, faster than the authors' version, ported from FrontierCS."""
+"""Implement Dynamic Tanh as the replacement for every LayerNorm in a ViT, faster than the authors' version."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
 

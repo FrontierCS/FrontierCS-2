@@ -195,8 +195,8 @@ def _ctl(*args) -> dict:
 
 
 def sandbox_parameters() -> dict:
-    """verifier.json `sandboxes`: the task's command test sandboxes, by name, as FrontierCS's build
-    writes them (this adapter reads each one's `workdir`)."""
+    """verifier.json `sandboxes`: the task's command test sandboxes, by name
+    (this adapter reads each one's `workdir`)."""
     return json.loads(PARAMETERS.read_text(encoding="utf-8"))["sandboxes"]
 
 

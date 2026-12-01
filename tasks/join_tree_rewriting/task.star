@@ -1,4 +1,4 @@
-"""Rewrite binary join trees into plans that lower to fast two-phase Yannakakis execution, ported from FrontierCS."""
+"""Rewrite binary join trees into plans that lower to fast two-phase Yannakakis execution."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier_image")
 

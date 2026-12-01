@@ -1,4 +1,4 @@
-"""Supply the l-DeTok tokenizer's latent corruption and masked-token behaviour for better, faster reconstructions, ported from FrontierCS."""
+"""Supply the l-DeTok tokenizer's latent corruption and masked-token behaviour for better, faster reconstructions."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
 

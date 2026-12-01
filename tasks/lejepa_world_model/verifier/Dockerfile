@@ -34,7 +34,7 @@ RUN --mount=type=bind,from=task-tools,source=/verifier-permissions.sh,target=/ve
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# The judge with this port's evaluator (`eval/evaluator.py`), which recomputes the quality
+# The judge with this task's evaluator (`eval/evaluator.py`), which recomputes the quality
 # statistics in its own process from the encoder that the training run saved, where the source
 # reads them from the report that the training run writes. It is the judge of both modes.
 FROM common AS judge-eval
@@ -55,7 +55,7 @@ FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 USER 65532:65532
 
-# The final judge's image: the judge with this port's evaluator.
+# The final judge's image: the judge with this task's evaluator.
 FROM common AS eval
 COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
 USER 65532:65532

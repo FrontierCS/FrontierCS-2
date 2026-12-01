@@ -1,4 +1,4 @@
-"""Speed up vLLM 0.11.0's Python scheduling and serving of multi-turn agent conversations on one H100 while keeping their correctness, ported from FrontierCS."""
+"""Speed up vLLM 0.11.0's Python scheduling and serving of multi-turn agent conversations on one H100 while keeping their correctness."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 load("//tasks/vllm_llm_serving_optimization/images.star", "MODEL_ASSETS", "gpu_runner_image", "parents")
@@ -7,7 +7,7 @@ fcs_task(
     verifier_image = ubuntu_verifier_image,
     agent_recipe = package_agent(ubuntu_agent_base),
     agent_runner_image = gpu_runner_image,
-    # Both judges run the one stage of the verifier's recipe, as the source's control image is one.
+    # Both judges run the one stage of the verifier's recipe.
     mode_stages = False,
     agent = {"cpu_millis": 8000, "memory_bytes": 32 * GiB},
     agent_lease = {
@@ -21,8 +21,7 @@ fcs_task(
     },
     judge = {"cpu_millis": 8000, "memory_bytes": 32 * GiB},
     judge_leases = {"swe": parents("swe"), "bfcl": parents("bfcl")},
-    # The verifier bounds the evidence it keeps by this (`[verifier]`'s `max_evidence_bytes`, which
-    # FrontierCS's Driver set).
+    # The verifier bounds the evidence it keeps by this.
     judge_env = ["FRONTIER_MAX_EVIDENCE_BYTES=67108864"],
     train_calls = 25,
     train_cumulative_seconds = 7620,

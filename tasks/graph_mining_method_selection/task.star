@@ -1,4 +1,4 @@
-"""Select the faster of ScaleGPM's two approximate engines for each graph-pattern-mining configuration, ported from FrontierCS."""
+"""Select the faster of ScaleGPM's two approximate engines for each graph-pattern-mining configuration."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

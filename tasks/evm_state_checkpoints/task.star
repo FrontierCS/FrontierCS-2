@@ -1,4 +1,4 @@
-"""Replace Spectrum's checkpoint-capable EVM stack with a faster one that restores state exactly, ported from FrontierCS."""
+"""Replace Spectrum's checkpoint-capable EVM stack with a faster one that restores state exactly."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

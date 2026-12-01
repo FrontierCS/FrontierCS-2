@@ -1,4 +1,4 @@
-"""Compute exact hypergraph core numbers in Hygra as fast as possible, ported from FrontierCS."""
+"""Compute exact hypergraph core numbers in Hygra as fast as possible."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier_image")
 

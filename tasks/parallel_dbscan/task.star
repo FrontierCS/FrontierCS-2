@@ -1,4 +1,4 @@
-"""Supply the core-connectivity stage of an exact parallel DBSCAN and make it faster than the reference, ported from FrontierCS."""
+"""Supply the core-connectivity stage of an exact parallel DBSCAN and make it faster than the reference."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

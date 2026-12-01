@@ -1,4 +1,4 @@
-"""Reconstruct Polygon's search for small databases on which two SQL queries differ, validated and fast, ported from FrontierCS."""
+"""Reconstruct Polygon's search for small databases on which two SQL queries differ, validated and fast."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

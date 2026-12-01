@@ -1,4 +1,4 @@
-"""Implement a fast exact butterfly count for ParButterfly on bipartite graphs, ported from FrontierCS."""
+"""Implement a fast exact butterfly count for ParButterfly on bipartite graphs."""
 
 load("//lib/fcs.star", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

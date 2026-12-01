@@ -1,4 +1,4 @@
-"""Compact a long document's KV cache for Qwen3-4B so that questions are answered about as well, faster or smaller, ported from FrontierCS."""
+"""Compact a long document's KV cache for Qwen3-4B so that questions are answered about as well, faster or smaller."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "artifacts", "fcs_task", "paper")
 

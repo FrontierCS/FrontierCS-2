@@ -1,4 +1,4 @@
-"""Make Euclidean DBSCAN on one H100 faster than the naive starter with identical clusterings, ported from FrontierCS."""
+"""Make Euclidean DBSCAN on one H100 faster than the naive starter with identical clusterings."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "PYTORCH_KERNEL_AGENT", "fcs_task", "paper")
 

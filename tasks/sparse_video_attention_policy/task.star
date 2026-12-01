@@ -1,4 +1,4 @@
-"""Design a sparse-attention policy for Sparse VideoGen text-to-video diffusion that keeps the video's quality while reducing GPU time, ported from FrontierCS."""
+"""Design a sparse-attention policy for Sparse VideoGen text-to-video diffusion that keeps the video's quality while reducing GPU time."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "fcs_task", "paper", "ubuntu_agent")
 load("//tasks/sparse_video_attention_policy/images.star", "gpu_runner_image", "gpu_verifier_image", "reference_image")
@@ -28,7 +28,7 @@ fcs_task(
         "gpu": {"count": 4, "model": H100["model"]},
     },
     # The evaluator reads its GPU count from `FRONTIER_VERIFIER_GPU_COUNT` (`judge/evaluator.py`,
-    # `_gpu_count`), which FrontierCS's Driver set.
+    # `_gpu_count`).
     judge_env = ["FRONTIER_VERIFIER_GPU_COUNT=4"],
     train_calls = 25,
     train_cumulative_seconds = 225000,

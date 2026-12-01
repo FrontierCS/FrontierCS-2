@@ -15,12 +15,11 @@ LABEL org.opencontainers.image.title="FrontierCS2 verifier fast_kv_compaction" \
 
 # The verifier writes its result and evidence below /frontier/output, which is Pumpkin's
 # /pumpkin/out, and its scratch below /frontier, on the container's writable layer. A shard
-# machine's commands run in /workspace, as FrontierCS's GPU runner image makes it, owned by the
-# machine's user.
+# machine's commands run in /workspace, owned by the machine's user.
 RUN ln --symbolic /pumpkin/out /frontier/output \
     && install --directory --owner=65532 --group=65532 /workspace
 
-# The shared verifier: the repository's `shared/` ones; and the port's adapter through which the
+# The shared verifier: the repository's `shared/` ones; and the task's adapter through which the
 # judge leases its shard machines.
 COPY --from=task-tools /verifier/*.py /lib/edit_scope.py /lib/isolate.py /lib/install_frontier_pth.py \
     /verifier-lease/fcs2_verifier_gpu.py /opt/frontier/

@@ -1,4 +1,4 @@
-"""Implement the Polar Express iterations that approximate the matrix polar factor with matrix products, ported from FrontierCS."""
+"""Implement the Polar Express iterations that approximate the matrix polar factor with matrix products."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

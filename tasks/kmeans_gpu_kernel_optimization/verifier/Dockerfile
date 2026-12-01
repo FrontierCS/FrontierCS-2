@@ -44,7 +44,7 @@ RUN ln --symbolic "$(command -v python3)" /opt/frontier/runtime-python \
 ENV HOME=/frontier PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# The judge with this port's evaluator (`eval/evaluator.py`), which computes the quality metrics
+# The judge with this task's evaluator (`eval/evaluator.py`), which computes the quality metrics
 # itself from the labels and centroids that the worker returns, where the source's worker computes
 # them. It is the judge of both modes.
 FROM common AS judge-eval
@@ -65,7 +65,7 @@ FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 USER 65532:65532
 
-# The final judge's image: the judge with this port's evaluator.
+# The final judge's image: the judge with this task's evaluator.
 FROM common AS eval
 COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
 USER 65532:65532

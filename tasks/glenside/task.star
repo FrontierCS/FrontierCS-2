@@ -1,4 +1,4 @@
-"""Implement Glenside's access-pattern analysis so that equality saturation maps convolutions onto a systolic array, ported from FrontierCS."""
+"""Implement Glenside's access-pattern analysis so that equality saturation maps convolutions onto a systolic array."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

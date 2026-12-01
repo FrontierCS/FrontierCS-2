@@ -20,7 +20,7 @@ RUN mkdir /truncated \
     && truncate /snapshot/copychain /truncated/copychain 14650200 5079e60ed4632a69120a2e5ba814f9e450fa9105c47081b90b6dc0c6490fa71f \
     && cp --archive /snapshot/copychain/ancient /truncated/copychain/ancient
 
-# The judge with this port's evaluator (`eval/evaluator.py`) and the Go files it builds the
+# The judge with this task's evaluator (`eval/evaluator.py`) and the Go files it builds the
 # replay from (`eval/seer/`), which score the candidate's predictions replayed in the judge's own
 # SeerEVM build where the source scores the report that the candidate's build prints, in the final
 # judge alone (the evaluator says why). It is the judge of both modes.
@@ -35,17 +35,17 @@ RUN printf '%s  %s\n' \
         a820310b4a865d8d58c314a1d0a7df3e22d9c8856dc6c0bc13a35ea5c2559c4e /judge/seer/replay.go \
     | sha256sum --check --strict -
 
-# The train judge's copy of the judge: this port's judge with the snapshot rebuilt above.
+# The train judge's copy of the judge: this task's judge with the snapshot rebuilt above.
 FROM judge-eval AS judge-train
 RUN rm --recursive --force /judge/judge_data/ethereumdata_1465_small/copychain
 COPY --from=truncate /truncated/copychain /judge/judge_data/ethereumdata_1465_small/copychain
 
-# The train judge's image: this port's judge with the snapshot rebuilt up to block 14650200.
+# The train judge's image: this task's judge with the snapshot rebuilt up to block 14650200.
 FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 USER 65532:65532
 
-# The final judge's image: this port's judge, with the whole snapshot.
+# The final judge's image: this task's judge, with the whole snapshot.
 FROM common AS eval
 COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
 USER 65532:65532

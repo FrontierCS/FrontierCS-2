@@ -1,4 +1,4 @@
-"""Predict the numerical precision of CKKS homomorphic circuits accurately and cheaply, ported from FrontierCS."""
+"""Predict the numerical precision of CKKS homomorphic circuits accurately and cheaply."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

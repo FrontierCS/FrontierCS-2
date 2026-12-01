@@ -1,4 +1,4 @@
-"""Build RAGEN's multi-turn PPO training batches from a language-model agent's Sokoban interactions, ported from FrontierCS."""
+"""Build RAGEN's multi-turn PPO training batches from a language-model agent's Sokoban interactions."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
 

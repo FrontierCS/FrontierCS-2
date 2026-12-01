@@ -1,4 +1,4 @@
-"""Write the instruction policy that lets a fixed language model repair regular expressions that backtrack catastrophically, ported from FrontierCS."""
+"""Write the instruction policy that lets a fixed language model repair regular expressions that backtrack catastrophically."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "artifacts", "fcs_task", "paper", "ubuntu_agent")
 

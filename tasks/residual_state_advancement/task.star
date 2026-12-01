@@ -1,4 +1,4 @@
-"""Advance JoinBoost's residual state each boosting round inside DuckDB and make the fit faster, ported from FrontierCS."""
+"""Advance JoinBoost's residual state each boosting round inside DuckDB and make the fit faster."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

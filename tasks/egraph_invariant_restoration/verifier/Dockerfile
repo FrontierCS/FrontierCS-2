@@ -36,7 +36,7 @@ RUN --mount=type=bind,from=task-tools,source=/verifier-permissions.sh,target=/ve
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# The judge with this port's evaluator (`eval/evaluator.py`), which checks after every timed
+# The judge with this task's evaluator (`eval/evaluator.py`), which checks after every timed
 # invocation that it left nothing behind and refuses the brace form of the `std::fs` and
 # `std::process` imports.
 FROM common AS judge

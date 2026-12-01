@@ -1,4 +1,4 @@
-"""Restore the e-graph rebuilding pipeline of egg and make equality saturation fast, ported from FrontierCS."""
+"""Restore the e-graph rebuilding pipeline of egg and make equality saturation fast."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

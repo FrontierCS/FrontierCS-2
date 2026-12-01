@@ -1,4 +1,4 @@
-"""Implement the FP64 KAMI tensor-core block-GEMM kernel for one H100 and make it fast, ported from FrontierCS."""
+"""Implement the FP64 KAMI tensor-core block-GEMM kernel for one H100 and make it fast."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "fcs_task", "paper")
 

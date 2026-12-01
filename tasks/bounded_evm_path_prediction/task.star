@@ -1,4 +1,4 @@
-"""Predict the directions of state-dependent EVM branches in SeerEVM's replay of Ethereum blocks, ported from FrontierCS."""
+"""Predict the directions of state-dependent EVM branches in SeerEVM's replay of Ethereum blocks."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier")
 

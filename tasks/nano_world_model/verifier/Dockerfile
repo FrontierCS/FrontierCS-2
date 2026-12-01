@@ -19,7 +19,7 @@ LABEL org.opencontainers.image.title="FrontierCS2 verifier nano_world_model" \
 # /pumpkin/out, and its scratch below /frontier, on the container's writable layer.
 RUN ln --symbolic /pumpkin/out /frontier/output
 
-# The shared verifier: the repository's `shared/` ones; and the port's adapter through which the
+# The shared verifier: the repository's `shared/` ones; and the task's adapter through which the
 # judge leases its two machines. /opt/frontier goes on the interpreter's import path
 # (frontier.pth), so the judge and every worker it starts import isolate by name; the launchers
 # are those of the shared verifier base.

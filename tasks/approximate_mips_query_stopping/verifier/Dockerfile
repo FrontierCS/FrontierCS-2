@@ -1,7 +1,7 @@
 FROM verifier-base AS common
 ARG DEBIAN_FRONTEND=noninteractive
 
-# The judge with this port's evaluator (`eval/evaluator.py`), which recomputes the inner products
+# The judge with this task's evaluator (`eval/evaluator.py`), which recomputes the inner products
 # of the printed results with the judge's own program (`eval/inner_products.cpp`), where the
 # source's judge takes the instance's. It is the judge of both modes.
 FROM common AS judge-eval
@@ -26,7 +26,7 @@ FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 USER 65532:65532
 
-# The final judge's image: the judge with this port's evaluator.
+# The final judge's image: the judge with this task's evaluator.
 FROM common AS eval
 COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
 USER 65532:65532

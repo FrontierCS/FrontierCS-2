@@ -1,4 +1,4 @@
-"""Make exact brute-force k-nearest-neighbour search on one H100 faster than the naive search, ported from FrontierCS."""
+"""Make exact brute-force k-nearest-neighbour search on one H100 faster than the naive search."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "PYTORCH_KERNEL_AGENT", "fcs_task", "paper")
 

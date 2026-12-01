@@ -1,4 +1,4 @@
-"""Supply SCOPE's batch path for exact local subgraph counting and make the six-case batch faster, ported from FrontierCS."""
+"""Supply SCOPE's batch path for exact local subgraph counting and make the six-case batch faster."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

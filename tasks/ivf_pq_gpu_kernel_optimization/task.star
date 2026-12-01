@@ -1,4 +1,4 @@
-"""Make IVF-PQ approximate nearest-neighbour search on one H100 faster than the naive search, ported from FrontierCS."""
+"""Make IVF-PQ approximate nearest-neighbour search on one H100 faster than the naive search."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "fcs_task", "paper")
 

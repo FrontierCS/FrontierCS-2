@@ -2,8 +2,8 @@ ARG AGENT_BASE
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
-# The task's packages, from the same Ubuntu 24.04 snapshot: the packages that the source's
-# rust:1.94.1-bookworm base held, as the source restates them on Ubuntu. The agent runs as uid 1000,
+# The task's packages, from the same Ubuntu 24.04 snapshot: the packages that a
+# rust:1.94.1-bookworm base holds, restated on Ubuntu. The agent runs as uid 1000,
 # the base image's `ubuntu`, which owns /workspace.
 RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_install.sh \
     sh /context/fetch/apt_install.sh build-essential ca-certificates git python3 tar autoconf automake bzip2 curl default-libmysqlclient-dev dpkg-dev file gnupg imagemagick libbz2-dev libc6-dev libcurl4-openssl-dev libdb-dev libevent-dev libffi-dev libgdbm-dev libglib2.0-dev libgmp-dev libjpeg-dev libkrb5-dev liblzma-dev libmagickcore-dev libmagickwand-dev libmaxminddb-dev libncurses-dev libpng-dev libpq-dev libreadline-dev libsqlite3-dev libssl-dev libtool libwebp-dev libxml2-dev libxslt1-dev libyaml-dev make mercurial netbase openssh-client patch procps sq subversion unzip wget xz-utils zlib1g-dev \

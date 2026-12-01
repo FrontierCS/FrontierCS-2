@@ -18,13 +18,13 @@ LABEL org.opencontainers.image.title="FrontierCS2 verifier polygon" \
 
 # The verifier writes its result and evidence below /frontier/output, which is Pumpkin's
 # /pumpkin/out, and its scratch below /frontier, on the container's writable layer. Each judge's
-# image is also its search machine's, whose commands run in /workspace, as FrontierCS's CPU runner
-# layer makes it, owned by the machine's user.
+# image is also its search machine's, whose commands run in /workspace, owned by the
+# machine's user.
 RUN ln --symbolic /pumpkin/out /frontier/output \
     && install --directory --owner=65532 --group=65532 /workspace
 
 # The shared verifier, and the launcher through which a judge runs what it builds from a
-# submission: the repository's `shared/` ones, which replace the base's; and the port's adapter
+# submission: the repository's `shared/` ones, which replace the base's; and the task's adapter
 # through which the judge leases its search machine.
 COPY --from=task-tools /verifier/*.py /lib/edit_scope.py /lib/isolate.py \
     /verifier-lease/fcs2_verifier_gpu.py /opt/frontier/

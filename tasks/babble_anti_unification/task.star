@@ -1,4 +1,4 @@
-"""Supply BABBLE's library-learning candidates and state pairing so that program corpora shrink further, faster, ported from FrontierCS."""
+"""Supply BABBLE's library-learning candidates and state pairing so that program corpora shrink further, faster."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

@@ -18,7 +18,7 @@ LABEL org.opencontainers.image.title="FrontierCS2 verifier ragen_multi_turn_rl" 
 # /pumpkin/out, and its scratch below /frontier, on the container's writable layer.
 RUN ln --symbolic /pumpkin/out /frontier/output
 
-# The shared verifier: the repository's `shared/` ones; and the port's adapter through which the
+# The shared verifier: the repository's `shared/` ones; and the task's adapter through which the
 # judge leases its machines. /opt/frontier goes on the interpreter's import path (frontier.pth),
 # so the judge imports isolate by name.
 COPY --from=task-tools --chmod=0444 /verifier/*.py /lib/edit_scope.py /lib/isolate.py /lib/install_frontier_pth.py \

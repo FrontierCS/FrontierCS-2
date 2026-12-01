@@ -1,4 +1,4 @@
-"""Recover secret vectors for as many public structured-LWE instances as possible, ported from FrontierCS."""
+"""Recover secret vectors for as many public structured-LWE instances as possible."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

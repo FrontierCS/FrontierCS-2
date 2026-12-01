@@ -1,4 +1,4 @@
-"""Train a better Unitree Go1 joystick locomotion policy than the reference in a fixed 720-second GPU budget, ported from FrontierCS."""
+"""Train a better Unitree Go1 joystick locomotion policy than the reference in a fixed 720-second GPU budget."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "artifacts", "fcs_task", "paper")
 

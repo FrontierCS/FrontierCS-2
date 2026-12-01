@@ -1,26 +1,90 @@
-# FrontierCS tasks for Pumpkin
+<p align="center">
+  <img src="docs/assets/frontiercs2.gif" alt="FrontierCS 2: A Benchmark for Computer Science R&amp;D" width="100%">
+</p>
+ 
+<p align="center">
+  <a href="https://arxiv.org/abs/2610.29932">Paper</a> ·
+  <a href="https://frontier-cs.org">Website</a> ·
+  <a href="https://www.kaggle.com/benchmarks/frontiercs/frontiercs-2">Kaggle</a> ·
+  <a href="https://frontier-cs.org/blog/">Blog</a> ·
+  <a href="tasks">Tasks</a> ·
+  <a href="https://huggingface.co/datasets/FrontierCS2/FrontierCS-2-runs">Runs</a> ·
+  <a href="https://github.com/FrontierCS/Frontier-CS">FrontierCS 1.0</a> ·
+  <a href="https://join.slack.com/t/frontiercs-org/shared_invite/zt-4dpo0sew2-c2FE0RPn2csApeDiXKKiEw">Slack</a> ·
+  <a href="https://discord.gg/UhXzDTcey">Discord</a>
+</p>
 
-This branch holds tasks of [FrontierCS](https://github.com/FrontierCS/FrontierCS-2), each as a
-workflow that [Pumpkin](https://github.com/FrontierCS/Pumpkin/tree/b4c08dd30db230dbed929177eb5e41536f4ac14d)
-runs. In a run, an agent works on the task's statement and starter, may submit to the task's
-verifier for scored train calls, and submits once for the final call, whose score is the run's.
-Each role, the agent and the two judges that run the verifier, states what its sandbox needs. The
-agent is a harness, one of the coding agents that FrontierCS evaluates, such as Codex or Claude
-Code, on a model of your choice, or `reference`, which submits the task's reference solution.
+<p align="center">
+  <a href="https://arxiv.org/abs/2610.29932"><img alt="arXiv 2610.29932" src="https://img.shields.io/badge/arXiv-2610.29932-0b57d0?logo=arxiv&logoColor=white"></a>
+  <a href="tasks"><img alt="Tasks released: 48 / 150" src="https://img.shields.io/badge/tasks%20released-48%20%2F%20150-0b57d0"></a>
+  <a href="tasks"><img alt="Domains: 13, more to be announced" src="https://img.shields.io/badge/domains-13%20%2B%20more%20TBA-0b57d0"></a>
+  <a href="https://www.kaggle.com/benchmarks/frontiercs/frontiercs-2"><img alt="Leaderboard on Kaggle" src="https://img.shields.io/badge/leaderboard-Kaggle-0b57d0?logo=kaggle&logoColor=white"></a>
+  <a href="https://huggingface.co/datasets/FrontierCS2/FrontierCS-2-runs"><img alt="Runs on Hugging Face" src="https://img.shields.io/badge/runs-Hugging%20Face-0b57d0?logo=huggingface&logoColor=white"></a>
+  <a href="https://join.slack.com/t/frontiercs-org/shared_invite/zt-4dpo0sew2-c2FE0RPn2csApeDiXKKiEw"><img alt="Join our Slack" src="https://img.shields.io/badge/Slack-join%20us-0b57d0?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BU2xhY2s8L3RpdGxlPjxwYXRoIGZpbGw9IndoaXRlIiBkPSJNNS4wNDIgMTUuMTY1YTIuNTI4IDIuNTI4IDAgMCAxLTIuNTIgMi41MjNBMi41MjggMi41MjggMCAwIDEgMCAxNS4xNjVhMi41MjcgMi41MjcgMCAwIDEgMi41MjItMi41MmgyLjUydjIuNTJ6TTYuMzEzIDE1LjE2NWEyLjUyNyAyLjUyNyAwIDAgMSAyLjUyMS0yLjUyIDIuNTI3IDIuNTI3IDAgMCAxIDIuNTIxIDIuNTJ2Ni4zMTNBMi41MjggMi41MjggMCAwIDEgOC44MzQgMjRhMi41MjggMi41MjggMCAwIDEtMi41MjEtMi41MjJ2LTYuMzEzek04LjgzNCA1LjA0MmEyLjUyOCAyLjUyOCAwIDAgMS0yLjUyMS0yLjUyQTIuNTI4IDIuNTI4IDAgMCAxIDguODM0IDBhMi41MjggMi41MjggMCAwIDEgMi41MjEgMi41MjJ2Mi41Mkg4LjgzNHpNOC44MzQgNi4zMTNhMi41MjggMi41MjggMCAwIDEgMi41MjEgMi41MjEgMi41MjggMi41MjggMCAwIDEtMi41MjEgMi41MjFIMi41MjJBMi41MjggMi41MjggMCAwIDEgMCA4LjgzNGEyLjUyOCAyLjUyOCAwIDAgMSAyLjUyMi0yLjUyMWg2LjMxMnpNMTguOTU2IDguODM0YTIuNTI4IDIuNTI4IDAgMCAxIDIuNTIyLTIuNTIxQTIuNTI4IDIuNTI4IDAgMCAxIDI0IDguODM0YTIuNTI4IDIuNTI4IDAgMCAxLTIuNTIyIDIuNTIxaC0yLjUyMlY4LjgzNHpNMTcuNjg4IDguODM0YTIuNTI4IDIuNTI4IDAgMCAxLTIuNTIzIDIuNTIxIDIuNTI3IDIuNTI3IDAgMCAxLTIuNTItMi41MjFWMi41MjJBMi41MjcgMi41MjcgMCAwIDEgMTUuMTY1IDBhMi41MjggMi41MjggMCAwIDEgMi41MjMgMi41MjJ2Ni4zMTJ6TTE1LjE2NSAxOC45NTZhMi41MjggMi41MjggMCAwIDEgMi41MjMgMi41MjJBMi41MjggMi41MjggMCAwIDEgMTUuMTY1IDI0YTIuNTI3IDIuNTI3IDAgMCAxLTIuNTItMi41MjJ2LTIuNTIyaDIuNTJ6TTE1LjE2NSAxNy42ODhhMi41MjcgMi41MjcgMCAwIDEtMi41Mi0yLjUyMyAyLjUyNiAyLjUyNiAwIDAgMSAyLjUyLTIuNTJoNi4zMTNBMi41MjcgMi41MjcgMCAwIDEgMjQgMTUuMTY1YTIuNTI4IDIuNTI4IDAgMCAxLTIuNTIyIDIuNTIzaC02LjMxM3oiLz48L3N2Zz4%3D"></a>
+  <a href="https://discord.gg/UhXzDTcey"><img alt="Join our Discord" src="https://img.shields.io/badge/Discord-join%20us-0b57d0?logo=discord&logoColor=white"></a>
+</p>
 
-## What you need
+FrontierCS 1.0 asked models to solve open-ended problems with continuous scores.
+FrontierCS 2 asks whether an agent can push the research frontier beyond real,
+published human work. Each task starts from a real research paper or artifact and
+uses its published method as the reference to beat: the agent must read the
+system, change a narrow part of it, measure, revise, and end up measurably better
+than the human state of the art, within a fixed budget.
 
-- Linux on x86_64 with Git, Git LFS and Python 3. On first use, `./pumpkin` downloads the
-  release pinned in `.pumpkinversion`, verifies the archive’s SHA-256 and installs it under
-  `${XDG_CACHE_HOME:-$HOME/.cache}/pumpkin`. The launcher needs TLS certificates, `curl` or
-  `wget`, `sha256sum`, `tar`, `xz` and `flock`. Run records stay in this repository’s `.pumpkin/`.
-- Docker, which builds the tasks' images and runs their sandboxes.
-- For an agent that works on a model, a key for a service that serves the model.
+- **Repo-level.** Each task ships a real research artifact (a database engine, a
+  compiler, a GPU kernel library, a training pipeline). The full repository gives
+  context; a patch policy limits what the agent may edit.
+- **Feedback-driven.** During its run the agent can submit candidates for
+  *train* evaluation and read the task-approved metrics, without ever seeing the
+  evaluator or the held-out workloads.
+- **Hidden final evaluation.** The chosen answer is judged once, independently,
+  on held-out workloads against the paper's own method as reference.
+- **Paper-grounded.** Most tasks are built from a recent paper at venues such as
+  VLDB, SIGMOD, NSDI, POPL, PLDI, PPoPP and SC.
+- **Bounded and reproducible.** Every task pins its images by digest and declares
+  its CPU, memory, GPU, time and evaluation budgets.
 
-## Check and run a task
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/task-mosaic-dark.png">
+    <img src="docs/assets/task-mosaic.png" alt="The 48 FrontierCS 2 tasks, one illustration each, grouped by domain: MLSys 6, HPC 4, Architecture 3, Network 3, Theory 1, Bioinformatics 1, Machine Learning 9, Database 9, Programming Languages 4, Software Engineering 1, Cryptography 3, Security 2, Robotics 2" width="900">
+  </picture>
+</p>
 
-Clone with `git lfs` installed, so that the clone fetches its Git LFS files, and write
-`~/.config/pumpkin/pumpkin.toml` so that Pumpkin runs every role on this machine's Docker engine:
+**48 / 150 tasks released**, more to come. Each is a directory of [`tasks/`](tasks).
+
+## How a task works
+
+Each directory of `tasks/` is one task: a [Pumpkin][pumpkin] workflow that its `task.star`
+declares. Pumpkin runs the agent and the judges in separate sandboxes, so the agent never sees the
+evaluator or the held-out workloads. A run has three parts:
+
+1. **Agent.** A harness, such as Codex or Claude Code, works on a model of your choice until the
+   task's deadline, five hours by default. It reads the task's statement and edits a copy of the
+   task's repository. On a GPU task it leases short-lived GPU runners.
+2. **Train feedback.** The agent may submit to the train judge, which scores the submission on the
+   development workloads and returns the metrics the task allows. Each task caps the number of
+   train calls.
+3. **Final judging.** The final judge scores the agent's last saved submission once, on the
+   held-out workloads. An agent that saves no submission scores zero.
+
+## Run a task
+
+You need Linux on x86-64 with Git, Git LFS, Python 3 and Docker.
+
+On first use, `./pumpkin` downloads the Pumpkin release that `.pumpkinversion` pins and checks
+its SHA-256. It needs no root and installs nothing system-wide. What it and a run leave on your
+machine:
+
+- `~/.cache/pumpkin/` (or `$XDG_CACHE_HOME/pumpkin/`): the downloaded release.
+- `.pumpkin/` in this repository, which Git ignores: build state and each run's record.
+- Docker images and containers of the tasks you run, in your Docker engine.
+
+You can delete the first two at any time: the next `./pumpkin` downloads the release again.
+Deleting `.pumpkin/` also deletes your run records.
+
+Write `~/.config/pumpkin/pumpkin.toml` so that Pumpkin runs every sandbox on this machine's Docker
+engine:
 
 ```toml
 [docker]
@@ -29,117 +93,124 @@ context = "default"
 [providers.local.docker]
 ```
 
-The reference agent submits the task's reference solution and needs no model, so it is the cheap
-way to see a task end to end; a task whose judges call a model needs an upstream (below) that
-serves it, with its prices, even for the reference agent. `<name>` is a directory of `tasks/`:
+Then check a task and run it with the reference agent, which submits the task's reference
+solution and needs no model. `<name>` is a directory of `tasks/`:
 
 ```console
-$ git clone --single-branch --branch pumpkin https://github.com/FrontierCS/FrontierCS-2.git fcs-tasks
-$ cd fcs-tasks
-$ ./ci.py                    # installs Pumpkin on first use, then checks every task
-...
-==> pumpkin check, <n> tasks, --arg=agent=codex --arg=model=gpt-6.1-terra
-==> pumpkin check, <n> tasks, --arg=agent=reference
-==> pumpkin check, 2 smoke workflows
-ci.py: all checks passed
-$ ./pumpkin check tasks/<name>/task.star --arg agent=reference   # silent if sound
-$ ./pumpkin run tasks/<name>/task.star --arg agent=reference     # prints the run's id
-...
-20261117-040053-978f3ae9
-$ ./pumpkin wait 978f        # follows the run, named by a prefix of its last part, to its end
-...
-pumpkin: run 20261117-040053-978f3ae9 finished with a result (score=<score> beats_reference=<n> summary="<summary>" ...); its record is /home/alice/fcs-tasks/.pumpkin/runs/20261117-040053-978f3ae9
-...
-$ ./pumpkin wait --outcome 978f > outcome.json
-$ ./pumpkin ls               # the runs of the last day
-20261117-040053-978f3ae9 finished      1m56s  -               -  frontier-cs/<name>: score=<score> beats_reference=<n> ...
-...
+$ git clone --branch pumpkin https://github.com/FrontierCS/FrontierCS-2.git && cd FrontierCS-2
+$ ./pumpkin check tasks/<name>/task.star --arg agent=reference
+$ ./pumpkin run tasks/<name>/task.star --arg agent=reference --wait
 ```
 
-`run` builds the task's images, starts the run and returns; the run goes on without it. A run's
-record is `.pumpkin/runs/<id>/`, and `wait --outcome` prints its `outcome.json` once the run has
-ended: `state` is `finished` for a run that ended with a verdict, and `verdict.result.values` lists
-the final call's values, each a `name` and a `value`: `score`, `beats_reference`, then the
-verifier's `summary` and metrics; a verification that failed adds `status`, `failed`.
+The run's summary gives its `score` and the path of its record.
+`./pumpkin view --runs .pumpkin/runs` serves the records to your browser.
 
-Each task has one agent and one work deadline. Its train calls use fresh judges. Saving a
-submission replaces the agent's previous archive. Explicit finalization locks that archive;
-otherwise the last saved archive is judged when the agent exits or its time ends. Leaving
-without saving an archive scores zero.
-
-A harness works on a model that an upstream serves: an `[upstreams.<name>]` table of the same
-`pumpkin.toml` names the upstream's URL, the file that holds its key and the models it serves, by
-the `name` that `--arg model` gives; `./pumpkin help config` says every key, with an example
-([models](https://github.com/FrontierCS/Pumpkin/blob/b4c08dd30db230dbed929177eb5e41536f4ac14d/docs/models.md)):
+To run a harness, add an upstream that serves its model to `pumpkin.toml`, as
+`./pumpkin help config` describes, and name both. `HARNESSES` in `lib/fcs.star` lists the
+harnesses:
 
 ```console
-$ ./pumpkin run tasks/<name>/task.star --arg agent=codex --arg model=gpt-6.1-terra
+$ ./pumpkin run tasks/<name>/task.star --arg agent=codex --arg model=gpt-6.1-terra --wait
 ```
 
-`--arg agent` names one of `HARNESSES` in `lib/fcs.star`; `check` says what a harness lacks:
-under Codex's default, `--arg tools=functions`, it refuses a model without an entry in
-`lib/codex-catalog` (`TOOLS` in `lib/fcs.star` says why `functions` is the default). The `arg()`
-calls at the top of `lib/fcs.star` declare what every task takes, such as `deadline_seconds`, the
-work phase, five hours by default.
-[Running](https://github.com/FrontierCS/Pumpkin/blob/b4c08dd30db230dbed929177eb5e41536f4ac14d/docs/running.md)
-goes through each command and `pumpkin view`, the runs' page;
-[records](https://github.com/FrontierCS/Pumpkin/blob/b4c08dd30db230dbed929177eb5e41536f4ac14d/docs/record.md)
-says what a record holds.
+A task whose judges call a model needs such an upstream even for the reference agent. A task that
+needs a GPU or a particular CPU model does not run on the local Docker engine: it needs EC2 or
+Modal. `run` refuses a task that the configured providers cannot place, and says what is missing.
 
-## A task that needs a GPU or another provider
+Pumpkin's guides cover the rest: [running and following runs][running], [models and
+upstreams][models], [providers][providers] and [reading a run's record][record]. They describe
+Pumpkin's latest release; `./pumpkin --help` describes the one pinned here.
 
-The local Docker engine offers this machine's CPUs, memory and CPU flags, but no GPU and no CPU
-model, so the tasks that state either (`grep --files-with-matches --extended-regexp
-'"(gpu|cpu_model)"' tasks/*/task.star`) run on EC2 or Modal, each of which needs the AWS envelope
-that Pumpkin's `deploy/aws` makes. `run` refuses a role that no class of the configured providers
-offers, saying what each class lacks, before anything is reserved.
-[Providers](https://github.com/FrontierCS/Pumpkin/blob/b4c08dd30db230dbed929177eb5e41536f4ac14d/docs/providers.md)
-says what EC2, Modal and a controller, which builds the images and drives the runs there, each
-need, and where each is set up.
+[pumpkin]: https://github.com/FrontierCS/Pumpkin
+[running]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/running.md
+[models]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/models.md
+[providers]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/providers.md
+[record]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/record.md
 
 ## What is in the repository
 
-- `tasks/<id>/`: a task each. `task.star`; the published task's `judge/`, `datasets/` and `repo/`;
-  `generated/`, the configuration that FrontierCS's build derives from the task; the recipes of its
-  images (`agent-base/`, `verifier/`, and `runtime/` where they share one); and this branch's own
-  judge files: `eval/`, the evaluator of a task whose port has its own, and `train/`, what
-  the train judge's image holds or runs in place of what it leaves out. A task using the shared
-  verifier base keeps these overlays beside its verifier Dockerfile when that directory is its build context.
-- `lib/`: what every task shares: `fcs.star`, FrontierCS's conventions and `fcs_task`, which each
-  `task.star` calls; the platform's part of each agent's README; `frontier-gpu`, the agent's client
-  for its GPU runners.
-  Each task's `visible_metrics` maps public train metric names to their descriptions in
-  display order. The verifier applies the benchmark's native feedback policy before the
-  train grant chooses which returned values to show. To add a public metric, have the judge
-  compute it, include it in the native solver-visible list, and add the same name and its
-  description to `visible_metrics`. Check a train result and the agent's Feedback section.
-  Keep held-out workload identities and reference results in the final judge.
-  Set `agent_recipe = package_agent(ubuntu_agent_base)` to supply a package's `ARG AGENT_BASE`,
-  or `verifier_image = ubuntu_verifier_image` for its `ARG VERIFIER_BASE`. These named image
-  contexts are built from `lib/agent-base/` and `lib/verifier-base/`. Both
-  recipes pin the Ubuntu image by digest and install packages from a dated archive snapshot.
-  The shared tools image copies the verifier modules selected by
-  `lib/task-tools/.dockerignore`. To add a shared verifier helper, allow its path there and
-  include it in the verifier recipe that imports it. Keep task-specific adapters in the
-  task directory so they travel with the task when it is published.
-- `shared/`: the components that FrontierCS shares among its tasks, which the recipes copy, and
-  `verifier-lease/`, a judge's GPU adapter with FrontierCS's interface, over runners that Pumpkin
-  leases to the judge.
+- `tasks/<name>/`: one task: its `task.star`, the repository the agent starts from (`repo/`), its
+  judge and datasets, and the recipes of its images.
+- `lib/`: what the tasks share. `fcs.star` holds FrontierCS's conventions and `fcs_task`, which
+  each `task.star` calls.
+- `shared/`: the verifier components that the image recipes copy.
 - `fetch/`: the helpers that recipes run to fetch what a digest pins.
-- `smoke/`: two workflows that check a deployment, not a task: `lease/` leases GPU and CPU
-  runners, and `routes/` sends model requests from every role; no task loads them.
-- `PUMPKIN.star`, `pumpkin`, `.pumpkinversion` and `ci.py`: the root of the `//` labels, the
-  launcher that installs and runs the pinned Pumpkin, the pin, and the checks.
+- `pumpkin`, `.pumpkinversion`, `PUMPKIN.star`: the launcher, the release it runs, and the root of
+  the tasks' `//` labels.
+- `ci.py`: the checks every change must pass.
 
-## How the ports differ
+## Released runs
 
-A task here is a port of the published one: its `judge/`, `datasets/` and `repo/` are the files of
-FrontierCS at commit [`2fc5ff7c`](https://github.com/FrontierCS/FrontierCS-2/tree/2fc5ff7c6e43e11c64d7d644b9808b010b3814b5), unchanged; its `task.star` and recipes restate the published
-`task.toml`, `README.md` and `docker/` recipes for Pumpkin, and its agent submits with Pumpkin's
-`sandboxctl` in place of `frontier-submit`. A port may depart from how FrontierCS runs the task in
-three ways: the judges' images hold the port's `eval/evaluator.py` in place of
-`judge/evaluator.py`, so that the score no longer rests on what the submission's code prints or
-leaves behind; the train judge's image leaves out what only the final evaluation reads, so that a
-train call cannot reach it; and a value or a line of the judge differs, where Pumpkin's sandboxes or
-the port's evaluator need another. Where a port departs from the published task,
-`tasks/<name>/PORT.md` says how.
+The formal runs are on Hugging Face at
+[FrontierCS2/FrontierCS-2-runs](https://huggingface.co/datasets/FrontierCS2/FrontierCS-2-runs): one run per task and model,
+48 tasks × 13 models, each with its score, verdict,
+final patch (when one was submitted) and full agent trace.
+
+## Citation
+
+If you use FrontierCS 2, please cite:
+
+```bibtex
+@misc{mang2026frontiercs2,
+  title     = {{FrontierCS} 2: A Benchmark for Computer Science {R\&D}},
+  author    = {Qiuyang Mang and Wenhao Chai and Runyuan He and Dongruixuan Li and Zihan Zheng and
+               Yujun He and Xuanyi Zhou and Hao Wang and Siddhant Ray and Bo Peng and Ruyi Ji and
+               Shuo Yang and Haocheng Xi and Boru Chen and Xinyang David Han and Melissa Pan and
+               Mayank Mishra and Boxi Yu and Sijia Liu and Kerem Akillioglu and Yi Pan and
+               Zirui Wang and Mert Cemri and Diogo Antunes and Yichuan Wang and
+               Aiwei Ivy Zhang and Zhenyang Chen and Qizheng Zhang and Kaiyuan Liu and
+               Wenyuan Huang and Sherry Ruan and Shu Liu and Dacheng Li and Zerui Cheng and
+               Zeyu Shen and Shang Zhou and Hanfei Chen and Yuzhong Zhang and Bohan Lyu and
+               Qu Ao and Han Zheng and Chonghe Jiang and Jingzhuo Hu and Xiaokun Chen and
+               Kunjun Li and Zhiqing Zhong and Haoye Tian and Tong Zhao and Yunzhong He and
+               Hanchen Li and Ofir Press and Jiantao Jiao and Kunle Olukotun and
+               Karthik R. Narasimhan and Jingbo Shang and Koushik Sen and Matei Zaharia and
+               Alex Dimakis and Ion Stoica and Joseph E. Gonzalez and Alvin Cheung},
+  year      = {2026},
+  eprint    = {2610.29932},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.LG},
+  url       = {https://arxiv.org/abs/2610.29932}
+}
+```
+
+and FrontierCS:
+
+```bibtex
+@inproceedings{mang2026frontiercs,
+  title     = {{FrontierCS}: Evolving Challenges for Evolving Intelligence},
+  author    = {Mang, Qiuyang and Chai, Wenhao and Li, Zhifei and others},
+  booktitle = {Proceedings of the International Conference on Machine Learning},
+  year      = {2026}
+}
+```
+
+## License
+
+FrontierCS 2 is released under [CC BY 4.0](LICENSE). Each task keeps the license
+of the upstream artifact it is built from: the research code, models and datasets
+inside a task directory, and anything its images download, stay under their own
+licenses.
+
+## Sponsors
+
+<p align="center">
+  <a href="https://modal.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/modal-dark.svg"><img src="docs/assets/sponsors/modal.svg" alt="Modal" height="30"></picture></a>
+&nbsp;&nbsp;
+  <a href="https://www.laude.org"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/laude-institute-dark.png"><img src="docs/assets/sponsors/laude-institute.png" alt="Laude Institute" height="34"></picture></a>
+&nbsp;&nbsp;
+  <a href="https://scale.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/scale-dark.svg"><img src="docs/assets/sponsors/scale.svg" alt="Scale AI" height="26"></picture></a>
+&nbsp;&nbsp;
+  <a href="https://www.kaggle.com"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/kaggle-dark.svg"><img src="docs/assets/sponsors/kaggle.svg" alt="Kaggle" height="28"></picture></a>
+&nbsp;&nbsp;
+  <a href="https://snorkel.ai"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/sponsors/snorkel-dark.svg"><img src="docs/assets/sponsors/snorkel.svg" alt="Snorkel AI" height="28"></picture></a>
+&nbsp;&nbsp;
+  <a href="https://joinhandshake.com"><img src="docs/assets/sponsors/handshake.png" alt="Handshake AI" height="28"></a>
+</p>
+
+We give special thanks to [Modal](https://modal.com) for its strong support of
+this work, including the compute resources it sponsored. We also thank the
+[Laude Institute](https://www.laude.org)'s Slingshot program and
+[Scale AI](https://scale.com) for compute credits and community support, and
+[Kaggle](https://www.kaggle.com), [Snorkel AI](https://snorkel.ai), and
+[Handshake AI](https://joinhandshake.com) for sponsoring FrontierCS.

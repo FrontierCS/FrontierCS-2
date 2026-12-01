@@ -1,4 +1,4 @@
-"""Send fewer bytes per online query than QuarterPIR while beating it on every cost it measures, ported from FrontierCS."""
+"""Send fewer bytes per online query than QuarterPIR while beating it on every cost it measures."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

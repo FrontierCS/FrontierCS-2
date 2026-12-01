@@ -1,4 +1,4 @@
-"""Implement the action sampler of a Push-T diffusion policy on CPU for more reward at lower latency, ported from FrontierCS."""
+"""Implement the action sampler of a Push-T diffusion policy on CPU for more reward at lower latency."""
 
 load("//lib/fcs.star", "XEON_8375C", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

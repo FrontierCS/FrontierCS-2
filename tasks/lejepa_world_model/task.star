@@ -1,4 +1,4 @@
-"""Implement a LeJEPA training objective whose encoder recovers a synthetic world's hidden latent state, ported from FrontierCS."""
+"""Implement a LeJEPA training objective whose encoder recovers a synthetic world's hidden latent state."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

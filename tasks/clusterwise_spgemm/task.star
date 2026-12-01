@@ -1,4 +1,4 @@
-"""Reconstruct and speed up clusterwise sparse matrix multiplication on 60 CPUs with exact results, ported from FrontierCS."""
+"""Reconstruct and speed up clusterwise sparse matrix multiplication on 60 CPUs with exact results."""
 
 load("//lib/fcs.star", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier_image")
 

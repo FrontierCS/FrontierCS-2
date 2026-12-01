@@ -1,4 +1,4 @@
-"""Implement Edlib's Hirschberg path reconstruction so exact alignments are found as fast as possible, ported from FrontierCS."""
+"""Implement Edlib's Hirschberg path reconstruction so exact alignments are found as fast as possible."""
 
 load("//lib/fcs.star", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier_image")
 

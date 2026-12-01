@@ -1,4 +1,4 @@
-"""Implement BBQ's missing priority-queue level so the generated hardware queue reaches a higher packet rate, ported from FrontierCS."""
+"""Implement BBQ's missing priority-queue level so the generated hardware queue reaches a higher packet rate."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

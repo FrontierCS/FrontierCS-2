@@ -1,4 +1,4 @@
-"""Write the round-by-round GPU allocation policy of a cluster scheduler for jobs with changing batch sizes, ported from FrontierCS."""
+"""Write the round-by-round GPU allocation policy of a cluster scheduler for jobs with changing batch sizes."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

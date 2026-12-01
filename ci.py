@@ -3,8 +3,8 @@
 
 It runs `./pumpkin`, which installs the release pinned in `.pumpkinversion` on first use, then
 `pumpkin fmt --check` on every `.star` file. It checks every task with Codex and the reference
-agent, then both deployment smoke workflows with their defaults. Each check evaluates its
-declarations, checks image recipes and lints the loaded files. It stops at the first failure.
+agent. Each check evaluates its declarations, checks image recipes and lints the loaded files. It
+stops at the first failure.
 """
 
 import argparse
@@ -70,9 +70,6 @@ def main():
         entries = tasks()
         check_entries(entries, "tasks", CODEX_ARGS)
         check_entries(entries, "tasks", ["agent=reference"])
-        check_entries(
-            ["smoke/lease/task.star", "smoke/routes/task.star"], "smoke workflows"
-        )
     except Failure as failure:
         print(f"ci.py: {failure}", file=sys.stderr)
         return 1

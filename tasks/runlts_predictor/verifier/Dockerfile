@@ -55,7 +55,7 @@ RUN --mount=type=bind,from=archives,target=/archives \
     python3 -I /context/extract_traces.py /archives /context/workload_manifest.json /opt/runlts-private-data/traces \
     && chmod --recursive a+rX,a-w /opt/runlts-private-data
 
-# The judge with this port's evaluator (`eval/evaluator.py`), which scores a replay of the
+# The judge with this task's evaluator (`eval/evaluator.py`), which scores a replay of the
 # predictor's directions where the source scores the counters the candidate's own simulator prints,
 # in the final judge alone, and without the files that nothing reads: the lists of where the training traces
 # came from and the two patches that only illustrate a solution. Each stage makes its copy of the

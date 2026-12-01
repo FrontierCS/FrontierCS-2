@@ -1,4 +1,4 @@
-"""Build static binary fuse filters that beat the upstream filters on memory, construction and lookup time, ported from FrontierCS."""
+"""Build static binary fuse filters that beat the upstream filters on memory, construction and lookup time."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

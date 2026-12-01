@@ -1,4 +1,4 @@
-"""Supply the register-value component of a TAGE-SC-L branch predictor to cut mispredictions and wrong-path cycles, ported from FrontierCS."""
+"""Supply the register-value component of a TAGE-SC-L branch predictor to cut mispredictions and wrong-path cycles."""
 
 load("//lib/fcs.star", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier_image")
 

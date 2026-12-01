@@ -1,4 +1,4 @@
-"""Supply Regions Sort's exchange planner so the in-place radix sorter beats std::sort, ported from FrontierCS."""
+"""Supply Regions Sort's exchange planner so the in-place radix sorter beats std::sort."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

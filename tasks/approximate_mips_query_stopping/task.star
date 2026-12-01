@@ -1,4 +1,4 @@
-"""Decide when FARGO stops probing buckets in approximate maximum-inner-product search, ported from FrontierCS."""
+"""Decide when FARGO stops probing buckets in approximate maximum-inner-product search."""
 
 load("//lib/fcs.star", "AVX512", "XEON_8375C", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

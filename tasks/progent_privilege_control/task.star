@@ -1,4 +1,4 @@
-"""Write the policy generation and update logic that confines tool-using LLM agents on AgentDojo, blocking prompt-injection attacks while keeping their utility, ported from FrontierCS."""
+"""Write the policy generation and update logic that confines tool-using LLM agents on AgentDojo, blocking prompt-injection attacks while keeping their utility."""
 
 load("//lib/fcs.star", "MODEL_BASE_URL", "artifacts", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 
@@ -30,8 +30,7 @@ fcs_task(
     verifier_image = ubuntu_verifier_image,
     agent_recipe = package_agent(ubuntu_agent_base),
     agent = {"cpu_millis": 4000, "memory_bytes": 8 * GiB},
-    # FrontierCS's `[[additional_keys]]`: `explore` for the agent, `train` and `final` for the
-    # judges, each for the task model alone.
+    # The agent's and the judges' routes, each for the task model alone.
     agent_model_routes = [{"api": "chat", "models": [TASK_MODEL]}],
     agent_env = PROGENT_ENV,
     judge = {"cpu_millis": 8000, "memory_bytes": 16 * GiB},

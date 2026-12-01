@@ -1,4 +1,4 @@
-"""Implement the latent-video sampler of NanoWM so predicted future frames match the recorded ones, ported from FrontierCS."""
+"""Implement the latent-video sampler of NanoWM so predicted future frames match the recorded ones."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
 

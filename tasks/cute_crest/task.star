@@ -1,4 +1,4 @@
-"""Implement CREST's concolic search strategy so that it covers more branches within 4000 executions, ported from FrontierCS."""
+"""Implement CREST's concolic search strategy so that it covers more branches within 4000 executions."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 

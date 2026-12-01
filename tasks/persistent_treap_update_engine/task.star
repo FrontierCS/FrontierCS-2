@@ -1,4 +1,4 @@
-"""Make concurrent transactional updates to Contreap's persistent treap faster with every version correct, ported from FrontierCS."""
+"""Make concurrent transactional updates to Contreap's persistent treap faster with every version correct."""
 
 load("//lib/fcs.star", "artifacts", "fcs_task", "paper", "ubuntu_agent", "ubuntu_verifier")
 

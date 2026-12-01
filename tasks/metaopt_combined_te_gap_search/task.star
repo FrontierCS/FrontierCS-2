@@ -1,4 +1,4 @@
-"""Search for sparse traffic matrices on which a combined traffic-engineering heuristic loses the most throughput, ported from FrontierCS."""
+"""Search for sparse traffic matrices on which a combined traffic-engineering heuristic loses the most throughput."""
 
 load("//lib/fcs.star", "fcs_task", "package_agent", "paper", "ubuntu_agent_base", "ubuntu_verifier_image")
 
