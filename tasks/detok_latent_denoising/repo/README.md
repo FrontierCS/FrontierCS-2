@@ -35,8 +35,8 @@ For example, an input `x` of shape `[2, 256, 768]` with a policy retaining 77 to
 Score 0 when your method process (on any workload):
 - crashes or exits non-zero (the stripped starter raises `NotImplementedError`);
 - does not finish within 1,500 s;
-- does not complete both the ordinary and the EMA evaluation, or leaves the evaluation summary or
-  a reconstruction PNG missing or of the wrong shape;
+- returns weights that do not load strictly into the original model, or fails to decode the
+  latent tokens, leaving a reconstruction PNG missing or of the wrong shape;
 - yields a non-finite measurement (an exact pixel match, with infinite PSNR, counts as one).
 
 Metrics are recomputed by the judge from the saved PNGs.
@@ -59,8 +59,13 @@ retained `main_reconstruction.py` directly with `--epochs 1 --batch_size 4 --eva
 detok_BB --img_size 256 --patch_size 16 --token_channels 16 --gamma 3 --mask_ratio 0.7 --lr 1e-6
 --discriminator_start_epoch 100 --num_workers 4 --class_of_interest 0 --num_images 64
 --keep_eval_folder --save_freq 1 --vis_freq 100 --eval_freq 100` plus private data, checkpoint,
-seed, FID-statistics and output paths. Timed is each side's complete method process; one untimed
-warm-up (the reference on the first workload) runs first. FID and Inception Score are unscored.
+seed, FID-statistics and output paths, skipping its evaluations; the training process sees the
+training images only. Timed is that training process; one untimed warm-up (the reference on the
+first workload) runs first. The trained model and EMA weights are then loaded strictly, with the
+original parameter names and shapes: the reference's encoder code turns the held-out images into
+latent tokens (`DeTok.tokenize`, under bfloat16 autocast as in the retained evaluation), and your
+`DeTok.detokenize` turns those tokens alone into the scored images, in a process that receives no
+image. FID and Inception Score are unscored.
 
 ## Scoring
 

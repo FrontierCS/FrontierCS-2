@@ -10,7 +10,11 @@ A crash, a 1,500 s overrun (or a disk/output limit), an incomplete evaluation or
 measurement of the submission's method process is a scored zero naming it; a reference or asset
 failure raises. Every method process (warm-up, candidate, reference) runs in the shared test
 sandbox (isolate.run: no judge files, no FRONTIER_* environment, the GPU, a private
-loopback for torch.distributed); its time is the sandboxed command's own wall time.
+loopback for torch.distributed) and trains only, on a copy of the workload without its held-out
+images; its time is the sandboxed command's own wall time. Its trained model and EMA state dicts
+are read as tensors only and written again by this process. In two untimed sandboxes the
+reference's code (a fresh copy of its tree) encodes the held-out images with them, and the
+method's own tree decodes those latent tokens, with no image in its instance, into the PNGs.
 LPIPS ratios use a floor of 1e-6.
 
 Metrics, per workload (train feedback: development_mean_<name>):
@@ -30,7 +34,6 @@ import io
 import json
 import math
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -45,6 +48,11 @@ PRISTINE = TASK_DIR / "pristine"  # the starter repo; the shared verifier overla
 AUTHENTIC_ENTRYPOINT = "main_reconstruction.py"
 METHOD_RUNNER = TASK_DIR / "method_runner.py"
 RESULT_TAR = "result.tar"
+# The trained model and EMA state dicts that the timed training process hands to the evaluation.
+WEIGHTS = "weights.pth"
+WEIGHTS_OUTPUT_BYTES = 8 << 30
+# The latent tokens of the held-out images that the reference's code encodes for the decoding.
+LATENTS = "latents.pth"
 OFFLINE_MODEL_ROOT = Path(os.environ.get("FRONTIER_MODEL_ROOT", "/opt/frontier/models"))
 PSNR_O = "ordinary_quantized_png_psnr_db"
 PSNR_E = "ema_quantized_png_psnr_db"
@@ -204,6 +212,27 @@ def _unpack(data: bytes | None, output: Path) -> bool:
     return True
 
 
+def _clean_weights(data: bytes | None, path: Path) -> bool:
+    """Read the trained weights as tensors only (no code runs) and write them again from this
+    process: two state dicts, `model` and `model_ema`, of tensors by parameter name."""
+    if not data:
+        return False
+    import torch
+    try:
+        weights = torch.load(io.BytesIO(data), map_location="cpu", weights_only=True)
+    except Exception:  # noqa: BLE001  (any unreadable or non-tensor content is the submission's)
+        return False
+    if not isinstance(weights, dict) or set(weights) != {"model", "model_ema"}:
+        return False
+    for state in weights.values():
+        if not isinstance(state, dict) or not all(
+                isinstance(k, str) and isinstance(v, torch.Tensor) for k, v in state.items()):
+            return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({name: dict(state) for name, state in weights.items()}, path)
+    return True
+
+
 def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -> dict[str, float]:
     """Run the retained entrypoint in an isolate instance on a copy of the tree and of this workload
     (lists, images, FID statistics), with the offline model assets readable in place; the
@@ -228,27 +257,38 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
                  "torch/hub/checkpoints/weights-inception-2015-12-05-6726825d.pth"):
         if not (OFFLINE_MODEL_ROOT / name).is_file():
             raise RuntimeError("offline auxiliary model asset is missing")
-    lpips = tree / "work_dirs/ckpts/lpips/vgg.pth"
-    lpips.parent.mkdir(parents=True, exist_ok=True)
-    # Keep scratch destinations writable across workloads; offline assets are read-only.
-    shutil.copyfile(OFFLINE_MODEL_ROOT / "lpips/vgg.pth", lpips)
-    data_dir = tree / "data"
-    data_dir.mkdir(exist_ok=True)
-    shutil.copyfile(workload / "train.txt", data_dir / "train.txt")
-    shutil.copyfile(workload / "val.txt", data_dir / "val.txt")
+    # The submission's tree trains on a copy of the workload without its held-out images (its
+    # validation list names the training images) and later decodes; a fresh copy of the
+    # reference's tree encodes the held-out images with the trained weights.
+    train_workload = output / "train-workload"
+    train_workload.mkdir(parents=True)
+    for name in ("train", "val"):
+        shutil.copytree(workload / "train", train_workload / name)
+    for name in ("train.txt", "seed.txt", "fid_stats.npz") + (("checkpoint.pth",) if checkpoint.parent == workload else ()):
+        shutil.copyfile(workload / name, train_workload / name)
+    shutil.copyfile(workload / "train.txt", train_workload / "val.txt")
+    eval_tree = output / "eval-repo"
+    shutil.copytree(PRISTINE, eval_tree)
+    subprocess.run(["git", "apply", str(TASK_DIR / "reference.patch")], cwd=eval_tree, check=True)
+    for staged in (tree, eval_tree):
+        lpips = staged / "work_dirs/ckpts/lpips/vgg.pth"
+        lpips.parent.mkdir(parents=True, exist_ok=True)
+        # Keep scratch destinations writable across workloads; offline assets are read-only.
+        shutil.copyfile(OFFLINE_MODEL_ROOT / "lpips/vgg.pth", lpips)
+        data_dir = staged / "data"
+        data_dir.mkdir(exist_ok=True)
+        shutil.copyfile(workload / "train.txt", data_dir / "train.txt")
+        shutil.copyfile(workload / ("val.txt" if staged == eval_tree else "train.txt"), data_dir / "val.txt")
+        if not (staged / AUTHENTIC_ENTRYPOINT).is_file():
+            raise RuntimeError("authentic reconstruction entrypoint is missing")
     seed = (workload / "seed.txt").read_text().strip()
-    entrypoint = tree / AUTHENTIC_ENTRYPOINT
-    if not entrypoint.is_file():
-        raise RuntimeError("authentic reconstruction entrypoint is missing")
     data = "{in}/workload"
     if checkpoint.parent == workload:
         checkpoint_arg = f"{data}/{checkpoint.name}"
     else:
         checkpoint_arg = str(checkpoint)
     ema = ["--ema-set", f"{data}/val_ema", f"{data}/val_ema.txt"] if ema_set else []
-    command = [
-        os.path.realpath(sys.executable), "{in}/method_runner.py", "{out}/" + RESULT_TAR,
-        "{work}/output", *ema, "{work}/" + AUTHENTIC_ENTRYPOINT,
+    arguments = [
         "--epochs", "1", "--batch_size", "4", "--eval_bsz", "4",
         "--model", "detok_BB", "--img_size", "256", "--patch_size", "16",
         "--token_channels", "16", "--gamma", "3", "--mask_ratio", "0.7",
@@ -261,6 +301,13 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
         "--output_dir", "{work}/output", "--save_freq", "1", "--vis_freq", "100",
         "--eval_freq", "100",
     ]
+    runner = [os.path.realpath(sys.executable), "{in}/method_runner.py"]
+    train_command = [*runner, "train", "{out}/" + WEIGHTS, "{work}/output",
+                     "{work}/" + AUTHENTIC_ENTRYPOINT, *arguments]
+    encode_command = [*runner, "encode", "{out}/" + LATENTS, "{in}/" + WEIGHTS, *ema,
+                      "{work}/" + AUTHENTIC_ENTRYPOINT, *arguments]
+    decode_command = [*runner, "decode", "{out}/" + RESULT_TAR, "{work}/output", "{in}/" + WEIGHTS,
+                      "{in}/" + LATENTS, "{work}/" + AUTHENTIC_ENTRYPOINT, *arguments]
     env = {
         "TORCH_HOME": str(OFFLINE_MODEL_ROOT / "torch"),
         "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "WANDB_MODE": "disabled",
@@ -271,10 +318,12 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
     def fail(reason: str):
         raise (CandidateFailure if candidate else RuntimeError)(reason)
 
+    # The timed method process: the tree's own training, without its evaluation.
+    options = {**method_options(), "output_bytes": WEIGHTS_OUTPUT_BYTES}
     proc = isolate.run(
-        command, timeout_seconds=METHOD_TIMEOUT_SECONDS, tree=tree, cwd="{work}",
-        inputs={"method_runner.py": METHOD_RUNNER, "workload": workload},
-        outputs=[RESULT_TAR], env=env, **method_options())
+        train_command, timeout_seconds=METHOD_TIMEOUT_SECONDS, tree=tree, cwd="{work}",
+        inputs={"method_runner.py": METHOD_RUNNER, "workload": train_workload},
+        outputs=[WEIGHTS], env=env, **options)
     if proc.limit == "time":
         fail(f"method process exceeded its {METHOD_TIMEOUT_SECONDS}-second limit")
     if proc.limit:
@@ -282,18 +331,29 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
     elapsed = proc.command_seconds
     if proc.returncode:
         fail("method process failed")
-    log = (proc.stdout + proc.stderr).decode("utf-8", "replace")
-    if len(re.findall(r"Average PSNR \(all ranks\):", log)) != 2:
-        fail("ordinary/EMA evaluation did not complete")
-    output.mkdir(parents=True, exist_ok=True)
+    weights = output / WEIGHTS
+    if not _clean_weights(proc.outputs.get(WEIGHTS), weights):
+        fail("trained weights are missing or not plain state dicts")
+    # Untimed: the reference's code loads those weights strictly and encodes the held-out images;
+    # the submission's code decodes the latent tokens alone, with no image in its instance.
+    proc = isolate.run(
+        encode_command, timeout_seconds=METHOD_TIMEOUT_SECONDS, tree=eval_tree, cwd="{work}",
+        inputs={"method_runner.py": METHOD_RUNNER, "workload": workload, WEIGHTS: weights},
+        outputs=[LATENTS], env=env, **method_options())
+    if proc.limit or proc.returncode or not proc.outputs.get(LATENTS):
+        fail("encoding with the trained weights failed (do their parameter names and shapes match?)")
+    latents = output / LATENTS
+    latents.write_bytes(proc.outputs[LATENTS])
+    proc = isolate.run(
+        decode_command, timeout_seconds=METHOD_TIMEOUT_SECONDS, tree=tree, cwd="{work}",
+        inputs={"method_runner.py": METHOD_RUNNER, WEIGHTS: weights, LATENTS: latents},
+        outputs=[RESULT_TAR], env=env, **method_options())
+    if proc.limit:
+        fail(f"decoding exceeded its {proc.limit} limit")
+    if proc.returncode:
+        fail("decoding failed")
     if not _unpack(proc.outputs.get(RESULT_TAR), output):
         fail("reconstruction output is missing or unreadable")
-    summaries = list(output.rglob("eval_summary.txt"))
-    if len(summaries) != 1:
-        fail("evaluation summary is missing")
-    rows = re.findall(r"use_ema=(True|False).*?psnr=([0-9.eE+-]+)", summaries[0].read_text())
-    if len(rows) != 2:
-        fail("evaluation metrics are incomplete")
     # Recompute the authoritative metric in the parent from PNG bytes. This is
     # intentionally independent of candidate log output.
     import numpy as np
