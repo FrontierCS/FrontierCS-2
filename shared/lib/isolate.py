@@ -1392,13 +1392,33 @@ def _userns_init(status_fd: int, errpipe: int, alive: int | None) -> None:
 
 
 def _loopback_up() -> None:
-    """Bring up the namespace's lo (gVisor creates it up and refuses SIOCSIFFLAGS)."""
+    """Bring up the namespace's lo. gVisor refuses SIOCSIFFLAGS (ENOTTY) and, since late
+    November 2026 on Modal, creates lo down, so there it is brought up over rtnetlink."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         request = struct.pack("16sH14s", b"lo", 0, b"")
         flags = struct.unpack("16sH14s", fcntl.ioctl(sock.fileno(), 0x8913, request))[1]
-        if not flags & 0x1:   # IFF_UP
+        if flags & 0x1:   # IFF_UP
+            return
+        try:
             fcntl.ioctl(sock.fileno(), 0x8914, struct.pack("16sH14s", b"lo", flags | 0x1 | 0x40,
                                                            b""))
+            return
+        except OSError as error:
+            if error.errno != errno.ENOTTY:
+                raise
+    _link_up_netlink("lo")
+
+
+def _link_up_netlink(name: str) -> None:
+    """Set IFF_UP on interface `name` with an RTM_NEWLINK request, and wait for its ACK."""
+    message = struct.pack("BxHiII", socket.AF_UNSPEC, 0, socket.if_nametoindex(name), 0x1, 0x1)
+    header = struct.pack("IHHII", 16 + len(message), 16, 0x1 | 0x4, 1, 0)  # RTM_NEWLINK, REQUEST|ACK
+    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE) as link:
+        link.send(header + message)
+        reply = link.recv(4096)
+    code = struct.unpack("i", reply[16:20])[0] if len(reply) >= 20 else -errno.EPROTO
+    if code != 0:
+        raise OSError(-code, f"RTM_NEWLINK {name} up")
 
 
 def _shm_bytes(pids: list[int]) -> int:
