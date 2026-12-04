@@ -13,8 +13,11 @@ command forms, arguments and limits. Run `/.pumpkin/bin/sandboxctl ops` for the 
 time, resources and quota as JSON.
 
 - Make the patch with `/frontier/task/make_submission.sh` (writes
-  `/workspace/payload/solution.patch`). It applies the same scope check as the judge and
-  refuses a patch that leaves this task's editable files, before you spend a train call.
+  `/workspace/payload/solution.patch`). Before you spend a train call, it refuses a patch that
+  changes a file outside this task's editable files, or breaks the file type, count or size
+  limits. It does not check the rules the statement gives for the inside of editable files
+  (parts that must stay as they are, source rules): the judge does, and rejects a patch that
+  breaks one as `out_of_scope` or `content_policy`.
 {scope}
 - Train and final use one uncompressed POSIX tar holding exactly `payload/solution.patch`, at
   most the `payload_max_bytes` that `sandboxctl ops` lists for the function you call with it;

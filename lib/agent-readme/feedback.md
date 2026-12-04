@@ -12,7 +12,8 @@ workloads) and the metrics below, each by its name; the evaluator's message is n
   scores 0, `returned` holds only `raw_score`, `score_unbounded` and `rejected`, and `rejected`
   is one of `empty`, `too_large`, `malformed`, `forbidden_file_type`, `out_of_scope`,
   `too_many_files` or `content_policy` (the same for every task). The train result does not
-  list the files involved; `make_submission.sh` runs the same scope check first and names them.
+  list the files involved; `make_submission.sh` checks which files a patch changes first and
+  names any it refuses.
 
 {zero}
 

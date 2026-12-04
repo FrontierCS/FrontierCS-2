@@ -2,9 +2,11 @@
 
 The patch is `git diff` of the working repo (made by prepare_workspace.sh) against the starter
 commit prepare_workspace.sh recorded as refs/frontier/baseline, so changes the Agent committed
-count as well as uncommitted ones. It is checked here with the same shared edit_scope module and
-the same scope rules the judge applies (submission-policy.json, generated from task.toml), so a
-patch that leaves the task's editable files is refused now instead of costing a train call.
+count as well as uncommitted ones. It is checked here with the shared edit_scope module and the
+task's path rules (submission-policy.json, generated from task.toml): which files may change,
+their types, count and size, so a patch that leaves the task's editable files is refused now
+instead of costing a train call. The judge's rules for the inside of editable files (a task's
+fixed parts and source rules) are not checked here; only the judge applies them.
 
 What goes into the patch: every change to a starter file (edits and deletions anywhere, so an
 out-of-scope edit is reported, not dropped), and new files only below the allowed paths (build
