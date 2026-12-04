@@ -17,10 +17,10 @@ forms, `extractNode2` and `consumeTriangle` have been removed; supply them.
 
 ## What you may change
 
-- `RadixSort/edgelistgraph.h`: the operation bodies, implementation-owned state and helpers. The
-  class interface, graph construction, node deletion, the public method signatures and the `Edge`
-  and `Triangle` record contracts stay as they are; `EdgeListGraph` stays a non-final class with
-  its constructor.
+- `RadixSort/edgelistgraph.h`: the operation bodies, including graph construction and node
+  deletion, implementation-owned state and helpers. The class interface, the public method
+  signatures and the `Edge` and `Triangle` record contracts stay as they are; `EdgeListGraph`
+  stays a non-final class with its constructor.
 - New C++ headers under `RadixSort/frontier_solution/`, included from `edgelistgraph.h`.
 - At most 20 changed files; text only (no binary files, symlinks or deletions); C++14. Everything
   else (sorter, executor, recursion, fallback sorts, entrypoint, build scripts, harness) is fixed.
