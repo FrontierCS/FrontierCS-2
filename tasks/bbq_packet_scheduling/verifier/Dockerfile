@@ -8,11 +8,13 @@ ARG DEBIAN_FRONTEND=noninteractive
 # compile --generate-hashes` of it, which `pip` installs under `--require-hashes`).
 ENV YOWASP_CACHE_DIR=/opt/yowasp-cache
 COPY verifier/requirements.txt /tmp/requirements.txt
-# The judge's packages and tools, fetched as in the agent's image.
+# The judge's packages and tools, fetched as in the agent's image, with the same `verilated.mk` fix.
 RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_install.sh \
     sh /context/fetch/apt_install.sh bubblewrap build-essential ca-certificates git python-is-python3 python3 python3-pip \
     && PIP_BREAK_SYSTEM_PACKAGES=1 pip3 install --no-cache-dir --require-hashes --only-binary=:all: --no-deps --requirement /tmp/requirements.txt \
     && rm /tmp/requirements.txt \
+    && sed -i 's/^CFG_CXXFLAGS_PCH_I = $/CFG_CXXFLAGS_PCH_I = -include/' /usr/local/lib/python3.12/dist-packages/verilator/include/verilated.mk \
+    && grep -qx 'CFG_CXXFLAGS_PCH_I = -include' /usr/local/lib/python3.12/dist-packages/verilator/include/verilated.mk \
     && python3 -c 'import hashlib, io, pathlib, urllib.request, zipfile; data = urllib.request.urlopen("https://github.com/zachjs/sv2v/releases/download/v0.0.13/sv2v-Linux.zip", timeout=120).read(); assert hashlib.sha256(data).hexdigest() == "552799a1d76cd177b9b4cc63a3e77823a3d2a6eb4ec006569288abeff28e1ff8"; binary = zipfile.ZipFile(io.BytesIO(data)).read("sv2v-Linux/sv2v"); assert hashlib.sha256(binary).hexdigest() == "b80a8ac6212aa72a196d9d6129cda35f16dbfa799ec61848c46321f845b6b635"; path = pathlib.Path("/usr/local/bin/sv2v"); path.write_bytes(binary); path.chmod(0o555)' \
     && sv2v --version \
     && yowasp-yosys -V \
