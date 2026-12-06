@@ -30,7 +30,7 @@ RUN python3 -c 'import hashlib, io, sys, tarfile, urllib.request; from pathlib i
     && chmod --recursive a+rX,a-w /frontier/task/benchmark-src
 
 RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
-    sh /agent-permissions.sh '*.sh'
+    sh /agent-permissions.sh '*.sh' crestc cilly configure config.guess config.sub install-sh patcher
 
 USER 1000:1000
 ENV HOME=/workspace TMPDIR=/workspace PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
