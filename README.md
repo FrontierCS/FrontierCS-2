@@ -70,7 +70,7 @@ evaluator or the held-out workloads. A run has three parts:
 
 ## Run a task
 
-You need Linux on x86-64 with Git, Git LFS, Python 3 and Docker.
+You need Linux on x86-64 with Git, Git LFS, Python 3, containerd and BuildKit.
 
 On first use, `./pumpkin` downloads the Pumpkin release that `.pumpkinversion` pins and checks
 its SHA-256. It needs no root and installs nothing system-wide. What it and a run leave on your
@@ -78,19 +78,24 @@ machine:
 
 - `~/.cache/pumpkin/` (or `$XDG_CACHE_HOME/pumpkin/`): the downloaded release.
 - `.pumpkin/` in this repository, which Git ignores: build state and each run's record.
-- Docker images and containers of the tasks you run, in your Docker engine.
+- Container images and sandboxes of the tasks you run, in containerd and BuildKit.
 
 You can delete the first two at any time: the next `./pumpkin` downloads the release again.
 Deleting `.pumpkin/` also deletes your run records.
 
-Write `~/.config/pumpkin/pumpkin.toml` so that Pumpkin runs every sandbox on this machine's Docker
-engine:
+Write `~/.config/pumpkin/pumpkin.toml` so that Pumpkin builds images with BuildKit and runs every
+sandbox on this machine's containerd daemon (with BuildKit's `[worker.containerd]` sharing the
+same namespace):
 
 ```toml
-[docker]
-context = "default"
+[buildkit]
+host = "unix:///run/buildkit/buildkitd.sock"
 
-[providers.local.docker]
+[containerd]
+socket = "/run/containerd/containerd.sock"
+namespace = "pumpkin"
+
+[providers.local.containerd]
 ```
 
 Then check a task and run it with the reference agent, which submits the task's reference
@@ -114,8 +119,8 @@ $ ./pumpkin run tasks/<name>/task.star --arg agent=codex --arg model=gpt-6.1-ter
 ```
 
 A task whose judges call a model needs such an upstream even for the reference agent. A task that
-needs a GPU or a particular CPU model does not run on the local Docker engine: it needs EC2 or
-Modal. `run` refuses a task that the configured providers cannot place, and says what is missing.
+needs a GPU or a particular CPU model does not run on local containerd: it needs EC2 or Modal.
+`run` refuses a task that the configured providers cannot place, and says what is missing.
 
 Pumpkin's guides cover the rest: [running and following runs][running], [models and
 upstreams][models], [providers][providers] and [reading a run's record][record]. They describe
