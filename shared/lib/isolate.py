@@ -70,7 +70,6 @@ from __future__ import annotations
 
 import ctypes
 import errno
-import fcntl
 import glob
 import importlib.util
 import inspect
@@ -1391,34 +1390,44 @@ def _userns_init(status_fd: int, errpipe: int, alive: int | None) -> None:
             os._exit(0)
 
 
+RTM_NEWLINK = 16
+NLM_F_REQUEST, NLM_F_ACK = 0x1, 0x4
+NLMSG_ERROR, NLMSG_HDRLEN = 2, 16
+IFF_UP = 0x1
+
+
 def _loopback_up() -> None:
-    """Bring up the namespace's lo. gVisor refuses SIOCSIFFLAGS (ENOTTY) and, since late
-    November 2026 on Modal, creates lo down, so there it is brought up over rtnetlink."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-        request = struct.pack("16sH14s", b"lo", 0, b"")
-        flags = struct.unpack("16sH14s", fcntl.ioctl(sock.fileno(), 0x8913, request))[1]
-        if flags & 0x1:   # IFF_UP
-            return
-        try:
-            fcntl.ioctl(sock.fileno(), 0x8914, struct.pack("16sH14s", b"lo", flags | 0x1 | 0x40,
-                                                           b""))
-            return
-        except OSError as error:
-            if error.errno != errno.ENOTTY:
-                raise
-    _link_up_netlink("lo")
-
-
-def _link_up_netlink(name: str) -> None:
-    """Set IFF_UP on interface `name` with an RTM_NEWLINK request, and wait for its ACK."""
-    message = struct.pack("BxHiII", socket.AF_UNSPEC, 0, socket.if_nametoindex(name), 0x1, 0x1)
-    header = struct.pack("IHHII", 16 + len(message), 16, 0x1 | 0x4, 1, 0)  # RTM_NEWLINK, REQUEST|ACK
+    """Bring up the namespace's lo over NETLINK_ROUTE (RTM_NEWLINK with IFF_UP)."""
+    seq = 1
+    message = struct.pack("BxHiII", socket.AF_UNSPEC, 0, socket.if_nametoindex("lo"),
+                          IFF_UP, IFF_UP)
+    header = struct.pack("IHHII", NLMSG_HDRLEN + len(message), RTM_NEWLINK,
+                         NLM_F_REQUEST | NLM_F_ACK, seq, 0)
     with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE) as link:
+        link.bind((0, 0))
         link.send(header + message)
-        reply = link.recv(4096)
-    code = struct.unpack("i", reply[16:20])[0] if len(reply) >= 20 else -errno.EPROTO
-    if code != 0:
-        raise OSError(-code, f"RTM_NEWLINK {name} up")
+        while True:
+            try:
+                reply = link.recv(4096)
+            except InterruptedError:
+                continue
+            if len(reply) < NLMSG_HDRLEN:
+                raise OSError(errno.EPROTO, os.strerror(errno.EPROTO))
+            offset = 0
+            while offset + NLMSG_HDRLEN <= len(reply):
+                nlmsg_len, nlmsg_type, _flags, nlmsg_seq, _pid = struct.unpack_from(
+                    "IHHII", reply, offset)
+                if nlmsg_len < NLMSG_HDRLEN or offset + nlmsg_len > len(reply):
+                    raise OSError(errno.EPROTO, os.strerror(errno.EPROTO))
+                if nlmsg_type == NLMSG_ERROR and nlmsg_seq == seq:
+                    if nlmsg_len < NLMSG_HDRLEN + 4:
+                        raise OSError(errno.EPROTO, os.strerror(errno.EPROTO))
+                    code = struct.unpack_from("i", reply, offset + NLMSG_HDRLEN)[0]
+                    if code != 0:
+                        err = -code if code < 0 else errno.EPROTO
+                        raise OSError(err, os.strerror(err))
+                    return
+                offset += (nlmsg_len + 3) & ~3
 
 
 def _shm_bytes(pids: list[int]) -> int:
