@@ -100,8 +100,12 @@ SYSTEM_READ = ("/usr", "/lib", "/lib32", "/lib64", "/libx32", "/bin", "/sbin", "
 DEVICES_RW = ("/dev/null", "/dev/zero", "/dev/full")
 DEVICES_RO = ("/dev/random", "/dev/urandom")
 # Where judge state lives: a read path may lie below these but never contain one of them.
+# /pumpkin holds the verifier's input and output (/frontier/output links to /pumpkin/out) and
+# /.pumpkin the platform's tools: an instance runs as the verifier's own uid, so without these
+# it could write the verifier's result.json.
 PROTECTED_ROOTS = ("/opt/frontier/task", "/frontier", "/datasets", "/tmp",
-                   "/var/tmp", "/dev/shm", "/workspace", "/root", "/home", "/run", "/platform")
+                   "/var/tmp", "/dev/shm", "/workspace", "/root", "/home", "/run", "/platform",
+                   "/pumpkin", "/.pumpkin")
 DEFAULT_PATH = "/usr/local/bin:/usr/bin:/bin"
 SYSCALL_PROFILES = ("default", "no_fork", "no_clone", "strict")
 NETWORKS = ("none", "loopback")
