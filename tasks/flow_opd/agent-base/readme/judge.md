@@ -1,1 +1,1 @@
-- The judge evaluates your submission with 3 CPU cores and 12 GiB of memory.
+- The judge evaluates your submission with 8 CPU cores, 64 GiB of memory and one H100.
