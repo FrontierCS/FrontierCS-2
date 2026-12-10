@@ -926,7 +926,11 @@ def _landlock_ruleset(read: list[str], write: list[str], devices: list[str],
 
 # x86_64 syscall numbers. Denied in every profile: debugging/inspection of other processes,
 # mounts and namespaces, kernel extension points, io_uring (bypasses seccomp for network and
-# file ops), keyrings, and the IPC objects that outlive a process (SysV, POSIX mqueue).
+# file ops), keyrings, the IPC objects that outlive a process (SysV, POSIX mqueue), and the
+# calls that let two instances signal each other through the kernel's state of a file they
+# both read: page-cache residency (mincore) and eviction (fadvise64), writeback stalls (sync,
+# syncfs), and file-access notification (inotify, fanotify). libtorch ignores a failed
+# fadvise64; a census of the SWE-PreTrain tasks and four others found no other call to these.
 SYSCALLS_DENIED = {
     "ptrace": 101, "process_vm_readv": 310, "process_vm_writev": 311, "kcmp": 312,
     "pidfd_getfd": 438, "mount": 165, "umount2": 166, "pivot_root": 155, "chroot": 161,
@@ -938,6 +942,8 @@ SYSCALLS_DENIED = {
     "kexec_file_load": 320, "init_module": 175, "finit_module": 313, "delete_module": 176,
     "swapon": 167, "swapoff": 168, "acct": 163, "quotactl": 179, "syslog": 103, "shmget": 29,
     "semget": 64, "msgget": 68, "mq_open": 240,
+    "mincore": 27, "fadvise64": 221, "sync": 162, "syncfs": 306, "inotify_init": 253,
+    "inotify_add_watch": 254, "inotify_init1": 294, "fanotify_init": 300,
 }
 # "no_fork": no new processes (fork, vfork, clone without CLONE_THREAD); threads still work.
 SYSCALLS_NO_FORK = {"fork": 57, "vfork": 58}
@@ -947,7 +953,18 @@ SYSCALLS_NO_CLONE = {"clone": 56, "fork": 57, "vfork": 58}
 SYSCALLS_STRICT = {"clone": 56, "fork": 57, "vfork": 58, "kill": 62, "tkill": 200,
                    "tgkill": 234, "socketpair": 53, "rt_sigqueueinfo": 129,
                    "rt_tgsigqueueinfo": 297, "pidfd_send_signal": 424}
-SYS_SOCKET, SYS_CLONE, SYS_CLONE3 = 41, 56, 435
+SYS_SOCKET, SYS_CLONE, SYS_FCNTL, SYS_CLONE3 = 41, 56, 72, 435
+# fcntl commands denied in every profile: record locks (POSIX and open file description), leases,
+# directory notification and signal-driven I/O, each a channel on a file two instances share.
+# Descriptor and status flags, seals and pipe sizes stay allowed. So SQLite and lockf() cannot
+# lock inside an instance (SQLite's `nolock=1` URI parameter opens a database without locks).
+# flock stays allowed: EPERM from it fails every filelock.FileLock (so torch.compile), and ENOSYS
+# fails filelock 3.20 and older, which several tasks pin.
+FCNTL_DENIED = (5, 6, 7,           # F_GETLK, F_SETLK, F_SETLKW
+                8, 9, 10, 11,      # F_SETOWN, F_GETOWN, F_SETSIG, F_GETSIG
+                15, 16, 17,        # F_SETOWN_EX, F_GETOWN_EX, F_GETOWNER_UIDS
+                36, 37, 38,        # F_OFD_GETLK, F_OFD_SETLK, F_OFD_SETLKW
+                1024, 1025, 1026)  # F_SETLEASE, F_GETLEASE, F_NOTIFY
 SOCK_TYPE_MASK = 0xF   # without SOCK_NONBLOCK / SOCK_CLOEXEC
 AF_INET, AF_INET6, AF_NETLINK = 2, 10, 16
 AUDIT_ARCH_X86_64 = 0xC000003E
@@ -982,9 +999,15 @@ def seccomp_program(profile: str, unix_sockets: bool, network: str = "none", dev
         denied |= set(SYSCALLS_STRICT.values())
     for number in sorted(denied):
         emit(JEQ, number, "eperm", 0)
+    emit(JEQ, SYS_FCNTL, "fcntl", 0)
     emit(JEQ, SYS_SOCKET, "socket", 0)
     if profile not in ("no_clone", "strict"):
         emit(JEQ, SYS_CLONE, "clone", 0)
+    emit(RET, RET_ALLOW)
+    labels["fcntl"] = len(program)
+    emit(LD, 24)                                             # fcntl cmd (arg 1, low word)
+    for command in FCNTL_DENIED:
+        emit(JEQ, command, "eperm", 0)
     emit(RET, RET_ALLOW)
     labels["clone"] = len(program)
     emit(LD, 16)                                             # clone flags (arg 0, low word)
