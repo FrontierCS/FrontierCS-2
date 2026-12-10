@@ -5,7 +5,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 RUN --mount=type=bind,source=fetch/apt_snapshot.sh,target=/context/fetch/apt_snapshot.sh \
     --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_install.sh \
     sh /context/fetch/apt_snapshot.sh jammy 20261103T000000Z \
-    && sh /context/fetch/apt_install.sh git \
+    && sh /context/fetch/apt_install.sh git python3 \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /workspace --shell /bin/bash ubuntu \
     && install --directory --owner=1000 --group=1000 /workspace
 
