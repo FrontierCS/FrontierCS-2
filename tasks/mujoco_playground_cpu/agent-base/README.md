@@ -23,6 +23,10 @@ Public inputs and
 code are in `/workspace/repo`; the private development and final suites are not on the Agent
 runner. Pull outputs you need below `/workspace` with `frontier-gpu pull` before packaging a
 submission.
+A runner starts with the read-only tree at `/frontier/task/repo` and no `/workspace/repo`: make one
+there with `frontier-gpu exec <runner> -- /frontier/task/prepare_workspace.sh`. Then push only the
+directories you changed, such as `/workspace/repo/frontier_solution` to `/workspace/repo`: the
+whole tree is several times the 8,388,608 bytes that one push moves.
 Your train calls run on the judge's H100 and report its metrics.
 
 {platform}
