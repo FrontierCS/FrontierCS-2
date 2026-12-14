@@ -23,8 +23,9 @@ fcs_task(
             "  percentage points; mean over workloads."
         ),
         "training_latency_ms": (
-            "Candidate median time of the 16-step fp16 training block, in\n" +
-            "  milliseconds; mean over workloads."
+            "Candidate median time of the forward and backward passes of the 16-step\n" +
+            "  fp16 training block (optimizer steps not timed), in milliseconds; mean\n" +
+            "  over workloads."
         ),
         "inference_latency_ms": (
             "Candidate median time of the 16-batch forward-only inference block, in\n" +

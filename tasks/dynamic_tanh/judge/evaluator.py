@@ -1,15 +1,17 @@
 """Judge of dynamic_tanh: the model-wide LayerNorm -> DyT mapping, on one GPU.
 
 Score (raw_score = score_unbounded, 0..100): per workload w, latency_w = 100 / (1 + (T_w / T*_w)^4)
-with T_w / T*_w the median training-block time of the submission / the authors' reference; the
-score is the mean over the three workloads (equal latency scores 50). Any failed validity check
-(fresh-model checks, training or loading the model, timed-path comparison) is a scored zero.
+with T_w / T*_w the median training-block time of the submission / the authors' reference, both
+measured in the same run; the score is the mean over the three workloads (equal latency scores 50).
+A training block's time is that of its forward and backward passes only: the judge's optimizer
+steps run between the timing windows. Any failed validity check (fresh-model checks, training or
+loading the model, timed-path comparison, a changed or hooked optimizer) is a scored zero.
 
 Metrics, per workload (means over workloads are the train feedback):
 - top1_accuracy_pct: top-1 accuracy on the workload's validation shard after its training run;
   higher is better; passes when >= the reference's (no tolerance).
-- training_latency_ms: median CUDA-synchronized time of a 16-step fp16 training block; lower is
-  better; passes when strictly below the reference's.
+- training_latency_ms: median time of the forward and backward passes of a 16-step fp16 training
+  block; lower is better; passes when strictly below the reference's.
 - inference_latency_ms: median time of a 16-batch forward-only block; lower is better; passes
   when strictly below the reference's.
 
@@ -18,7 +20,7 @@ The archived beat spec is docs/task-authoring/dynamic_tanh/provenance/beat_spec.
 """
 from __future__ import annotations
 
-import contextlib, hashlib, importlib.util, io, itertools, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, types
+import collections, contextlib, hashlib, importlib.util, io, itertools, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, types
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -47,8 +49,16 @@ TIMED_BATCHES = 16
 # Each step of a timed training block is a real training step: forward, cross-entropy,
 # backward, an in-place step of the task's own optimizer (the retained
 # optim_factory.create_optimizer with the training command's settings) and zero_grad.
+# Only forward, cross-entropy and backward are timed: each step has its own window, and
+# the block time is the sum of its 16 windows. A window opens and closes on an idle
+# device (torch.cuda.synchronize), so the previous step's update is outside it and work
+# left on any stream is inside it. The optimizer step and zero_grad run between
+# the windows and are the judge's alone (_optimizer_step): the optimizer must stay as the
+# factory built it, with no hook registered (_check_optimizer), and no tensor subclass
+# or mode is dispatched in it. Earlier versions timed the update too (one window over
+# the whole block), so their latencies and scores are not comparable with these.
 # Every training block starts from the trained parameters with a fresh optimizer
-# state, restored outside the timing window, so parameters change at every step and
+# state, restored outside the timing windows, so parameters change at every step and
 # no block drifts away from the trained model. The learning rate is about where the
 # training run's cosine schedule ends (1e-4 after 10 steps from 0.004): at the
 # command's starting rate (0.004) sixteen fresh-state AdamW steps on random targets
@@ -147,6 +157,11 @@ TIMED_PATH_QUANTITIES = {
 }
 CANDIDATE_FAILURE_MESSAGE = "submission failed validation or authentic model execution"
 
+OPTIMIZER_REJECTION_MESSAGE = f"{CANDIDATE_FAILURE_MESSAGE}: the judge's optimizer, its state or its hooks were changed"
+
+class OptimizerRejection(CandidateError):
+    """Submission code changed the judge's optimizer or registered a hook on it (_check_optimizer)."""
+
 class TimedPathRejection(CandidateError):
     """A candidate result under the timed conditions failed one named comparison."""
     def __init__(self, quantity, text):
@@ -156,6 +171,7 @@ class TimedPathRejection(CandidateError):
 def _candidate_message(error):
     # Table lookups only: nothing from the exception, which may carry
     # submission-controlled text, is formatted into the message.
+    if type(error) is OptimizerRejection: return OPTIMIZER_REJECTION_MESSAGE
     category = _timed_path_category(error)
     if category is not None:
         return f"{CANDIDATE_FAILURE_MESSAGE}: timed-path validation, {TIMED_PATH_PROTOCOLS[category[0]]}, {TIMED_PATH_QUANTITIES[category[1]]}"
@@ -176,7 +192,9 @@ def _development():
 def _trusted_execution(phase):
     try:
         yield
-    except InfrastructureError:
+    # Only submission code can change the optimizers or hook them, the reference's and the
+    # oracle's included: the judge's checks of their steps reject the submission.
+    except (InfrastructureError, OptimizerRejection):
         raise
     except Exception as error:
         raise InfrastructureError(phase) from error
@@ -190,6 +208,7 @@ def _candidate_execution():
     except Exception as error:
         raise CandidateError(CANDIDATE_FAILURE_MESSAGE) from error
     _check_cuda_context()
+    _check_global_optimizer_hooks()
 
 # Recorded by evaluate() before any submission code runs; None outside an evaluation.
 _CUDA_SENTINEL = None
@@ -221,6 +240,11 @@ def _check_cuda_context():
     except Exception as error:
         raise CandidateError(CANDIDATE_FAILURE_MESSAGE) from error
     if not usable: raise CandidateError(CANDIDATE_FAILURE_MESSAGE)
+
+def _check_global_optimizer_hooks():
+    """After submission code: no process-wide torch.optim step hook was added (or removed)."""
+    if _TRUSTED_OPTIMIZER is not None and not _global_hooks_unchanged():
+        raise OptimizerRejection("a process-wide optimizer hook was registered")
 
 def _invalid(reason: str):
     return 0.0, 0.0, reason[:180], {}
@@ -492,41 +516,148 @@ def _task_optimizer(reference_repo):
         _OPTIMIZER_FACTORIES[key] = factory
     return _OPTIMIZER_FACTORIES[key]
 
+# torch.optim's process-wide step hooks (none may be added) and an optimizer's own hooks (none may be registered).
+GLOBAL_OPTIMIZER_HOOKS = ("_global_optimizer_pre_hooks", "_global_optimizer_post_hooks")
+OPTIMIZER_HOOKS = ("_optimizer_step_pre_hooks", "_optimizer_step_post_hooks", "_optimizer_state_dict_pre_hooks",
+                   "_optimizer_state_dict_post_hooks", "_optimizer_load_state_dict_pre_hooks",
+                   "_optimizer_load_state_dict_post_hooks")
+# The flags create_optimizer leaves every group of the timed AdamW with, PyTorch's defaults (on
+# CUDA the foreach implementation); an optimizer built with others is rejected.
+OPTIMIZER_FLAGS = {"foreach": None, "fused": None, "capturable": False, "differentiable": False,
+                   "amsgrad": False, "maximize": False}
+
+def _hooks(owner, names):
+    """The hooks registered in `owner`'s hook dicts `names`, as (handle id, id of the hook) pairs, or None
+    where one is not a plain OrderedDict."""
+    values = [vars(owner).get(name) for name in names]
+    if any(type(value) is not collections.OrderedDict for value in values): return None
+    return [[(key, id(hook)) for key, hook in value.items()] for value in values]
+
+# The functions of torch.optim.adamw the step runs on CUDA (torch.compile rebinds others of it).
+OPTIMIZER_FUNCTIONS = ("adamw", "_multi_tensor_adamw")
+
+# torch.optim as it was before any submission code ran; recorded by evaluate(), None outside an evaluation.
+_TRUSTED_OPTIMIZER = None
+
+@_trusted_execution("trusted optimizer setup failed")
+def _trusted_optimizer():
+    """The AdamW class, its step and zero_grad (step as torch.optim wraps it, with the hooks, on the first
+    construction), the step without the hook wrapper, the functions it runs, and the module holding the
+    process-wide step hooks with the hooks registered there now (none, unless PyTorch's profiler daemon
+    is configured); no other may be added."""
+    import torch
+    from torch.optim import adamw as implementation, optimizer as module
+    adamw = torch.optim.AdamW
+    adamw([torch.zeros(1, requires_grad=True)])
+    body = getattr(adamw.step, "__wrapped__", None)
+    if not getattr(adamw.step, "hooked", False) or not callable(body): raise RuntimeError("optimizer step is not wrapped")
+    hooks = _hooks(module, GLOBAL_OPTIMIZER_HOOKS)
+    if hooks is None: raise RuntimeError("process-wide optimizer hooks are malformed")
+    return {"class": adamw, "step": adamw.step, "step_body": body, "zero_grad": adamw.zero_grad, "module": module,
+            "hooks": hooks,
+            "implementation": implementation, "functions": {name: vars(implementation)[name] for name in OPTIMIZER_FUNCTIONS}}
+
+def _global_hooks_unchanged():
+    trusted = _TRUSTED_OPTIMIZER
+    return _hooks(trusted["module"], GLOBAL_OPTIMIZER_HOOKS) == trusted["hooks"]
+
+def _optimizer_layout(optimizer):
+    """The optimizer as the judge built it: attribute names, defaults and each group's settings and parameters."""
+    def typed(value): return type(value), tuple(map(typed, value)) if type(value) is tuple else value
+    def settings(values): return [(key, typed(value)) for key, value in sorted(values.items()) if key != "params"]
+    return (sorted(vars(optimizer)), settings(optimizer.defaults),
+            [(settings(group), [id(parameter) for parameter in group["params"]]) for group in optimizer.param_groups])
+
 def _training_state(model, factory):
     """A model's optimizer for the timed training blocks and a copy of its trained parameters."""
     import torch
     named = list(model.named_parameters())
     with torch.no_grad(): start = [parameter.detach().clone() for _, parameter in named]
-    return {"optimizer": factory(model), "named": named, "start": start}
+    optimizer = factory(model)
+    if type(optimizer) is not _TRUSTED_OPTIMIZER["class"] or any(
+            type(group) is not dict or any(group.get(key, ...) is not value for key, value in OPTIMIZER_FLAGS.items())
+            for group in optimizer.param_groups):
+        raise OptimizerRejection("the judge's optimizer was built with another class or backend")
+    return {"optimizer": optimizer, "layout": _optimizer_layout(optimizer), "named": named, "start": start}
+
+@contextmanager
+def _no_dispatch():
+    """No __torch_function__ or __torch_dispatch__ of a tensor subclass or mode runs inside."""
+    import torch
+    with torch._C.DisableTorchFunction(), torch._C._DisableTorchDispatch(): yield
+
+def _check_optimizer(state):
+    """The optimizer is the judge's, untouched, else OptimizerRejection: torch.optim's AdamW with its own
+    step, zero_grad and foreach implementation, no hook registered on it or added process-wide, the
+    attributes, settings (foreach, fused, ...) and parameters it was built with, plain nn.Parameter
+    parameters, plain tensor gradients and a state of plain tensors. Read with no dispatch; anything
+    that cannot be read so counts as a change."""
+    try:
+        with _no_dispatch(): untouched = _optimizer_untouched(state)
+    except Exception:
+        untouched = False
+    if not untouched: raise OptimizerRejection("the judge's optimizer was changed or hooked")
+
+def _optimizer_untouched(state):
+    import torch
+    trusted, optimizer = _TRUSTED_OPTIMIZER, state["optimizer"]
+    cls = type(optimizer)
+    if not (cls is trusted["class"] and cls.step is trusted["step"] and cls.zero_grad is trusted["zero_grad"]): return False
+    if any(vars(trusted["implementation"]).get(name) is not value for name, value in trusted["functions"].items()): return False
+    if not _global_hooks_unchanged() or _hooks(optimizer, OPTIMIZER_HOOKS) != [[]] * len(OPTIMIZER_HOOKS): return False
+    if type(optimizer.defaults) is not dict or type(optimizer.param_groups) is not list: return False
+    if not all(type(group) is dict and type(group.get("params")) is list for group in optimizer.param_groups): return False
+    if type(optimizer.state) is not collections.defaultdict or optimizer.state.default_factory is not dict: return False
+    if _optimizer_layout(optimizer) != state["layout"]: return False
+    parameters = [parameter for group in optimizer.param_groups for parameter in group["params"]]
+    if not all(type(parameter) is torch.nn.Parameter and (parameter.grad is None or type(parameter.grad) is torch.Tensor)
+               for parameter in parameters): return False
+    owned = {id(parameter) for parameter in parameters}
+    return all(id(key) in owned and type(slots) is dict and all(type(value) is torch.Tensor for value in slots.values())
+               for key, slots in optimizer.state.items())
+
+def _optimizer_step(state):
+    """The judge's optimizer step and zero_grad, outside the timing windows: on an untouched optimizer,
+    through AdamW's step without its hook wrapper and with no tensor subclass or mode dispatched, so no
+    submission code runs in it."""
+    _check_optimizer(state)
+    trusted, optimizer = _TRUSTED_OPTIMIZER, state["optimizer"]
+    with _no_dispatch(): trusted["step_body"](optimizer); trusted["zero_grad"](optimizer, set_to_none=True)
 
 def _restore(state):
-    """Trained parameters, no gradients and a fresh optimizer state: the start of every training block."""
+    """Trained parameters, no gradients and a fresh optimizer state: the start of every training block.
+    The state is replaced by an empty one, as AdamW builds it, so the next step starts from plain zeros."""
     import torch
     with torch.no_grad():
         for (_, parameter), value in zip(state["named"], state["start"]):
             parameter.copy_(value); parameter.grad = None
-        for slots in state["optimizer"].state.values():
-            for value in slots.values():
-                if torch.is_tensor(value): value.zero_()
+    state["optimizer"].state = collections.defaultdict(dict)
 
 def _timed_block(model, batches, state):
-    """TIMED_BATCHES real training steps from the trained state: forward, cross-entropy, backward, optimizer step, zero_grad."""
+    """TIMED_BATCHES real training steps from the trained state: forward, cross-entropy, backward, optimizer
+    step, zero_grad. Only forward, cross-entropy and backward are timed (see TIMED_BATCHES): the block time
+    is the sum of one window per step, and the judge's optimizer steps fall between the windows."""
     import torch
     import torch.nn.functional as functional
-    optimizer, parameters = state["optimizer"], [parameter for _, parameter in state["named"]]
-    outputs, losses, gradients = [], [], []
-    _restore(state); torch.cuda.synchronize()
-    start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True); start.record()
+    parameters = [parameter for _, parameter in state["named"]]
+    outputs, losses, gradients, windows = [], [], [], []
+    _restore(state)
     for images, targets in batches:
+        # Each window opens and closes on an idle device: the previous update is outside it, and
+        # work left on any stream is inside it.
+        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        torch.cuda.synchronize(); start.record()
         with torch.autocast(device_type="cuda", dtype=torch.float16): logits = model(images); loss = functional.cross_entropy(logits, targets)
         loss.backward()
         # Keeping handles launches no GPU work inside the window; zero_grad
         # leaves each step's gradients to these handles only.
         gradients.append([parameter.grad for parameter in parameters])
-        optimizer.step(); optimizer.zero_grad(set_to_none=True)
+        torch.cuda.synchronize(); end.record(); windows.append((start, end))
         outputs.append(logits); losses.append(loss)
-    end.record(); torch.cuda.synchronize(); value = float(start.elapsed_time(end))
+        _optimizer_step(state)
+    torch.cuda.synchronize(); value = sum(float(start.elapsed_time(end)) for start, end in windows)
     if not math.isfinite(value) or value <= 0: raise RuntimeError("CUDA timing is invalid")
+    _check_optimizer(state)
     names = [name for name, _ in state["named"]]
     with torch.no_grad(): final = {name: parameter.detach().clone() for name, parameter in zip(names, parameters)}
     observed = {"outputs": [x.detach() for x in outputs], "losses": [x.detach() for x in losses],
@@ -685,7 +816,7 @@ def _advance(oracle_state, gradients, phase):
         for name, parameter in oracle_state["named"]:
             value = gradients.get(name)
             parameter.grad = None if value is None else value.detach().to(device=parameter.device, dtype=parameter.dtype).clone()
-        oracle_state["optimizer"].step(); oracle_state["optimizer"].zero_grad(set_to_none=True)
+        _optimizer_step(oracle_state)
 
 def _validate_training(observed, oracle, oracle_state, data, phase):
     """Teacher-forced validation of one training block on the candidate's own trajectory.
@@ -1102,7 +1233,7 @@ def _runtime_receipt(torch):
 def evaluate(tree: str):
     """Shared-verifier contract: `tree` is the pristine starter with only the submission's
     allowed files overlaid (edit scope and the introspection screen already passed)."""
-    global _CUDA_SENTINEL
+    global _CUDA_SENTINEL, _TRUSTED_OPTIMIZER
     runtime = None
     candidate_stage = "unknown"
     try:
@@ -1113,7 +1244,7 @@ def evaluate(tree: str):
             if not torch.cuda.is_available():
                 raise InfrastructureError("Verifier NVIDIA GPU is required")
             runtime = _runtime_receipt(torch)
-            _CUDA_SENTINEL = _cuda_sentinel()
+            _CUDA_SENTINEL, _TRUSTED_OPTIMIZER = _cuda_sentinel(), _trusted_optimizer()
             parent = Path(os.environ.get("FRONTIER_EVAL_SCRATCH", "/workspace")); parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="dyt-eval-", dir=parent) as temporary, _candidate_imports(candidate):
                 root = Path(temporary); reference = _reference_tree(root)
@@ -1126,7 +1257,7 @@ def evaluate(tree: str):
                     with _training_argv(_train_command(candidate, x, root / x["id"] / "candidate_output")):
                         rows.append(_run_workload(candidate, reference, root / x["id"], x))
         finally:
-            _CUDA_SENTINEL = None
+            _CUDA_SENTINEL = _TRUSTED_OPTIMIZER = None
         result = _format_result(rows, suite, guards)
         result[3]["all_final_metrics"]["runtime"] = runtime
         return result

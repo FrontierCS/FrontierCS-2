@@ -19,7 +19,9 @@ This repository is the authors' image-classification trainer for ViT models with
 - `dynamic_tanh.py`
 - new or changed modules below `solver_extensions/`, imported from `dynamic_tanh.py`.
 
-At most 32 files may change; everything else is fixed. No file you own (`dynamic_tanh.py` and
+At most 32 files may change; everything else is fixed. The optimizer of the timed training block,
+its state and its step are the judge's: your code may not change, wrap, subclass or hook them
+(including `torch.optim`'s process-wide step hooks). No file you own (`dynamic_tanh.py` and
 everything below `solver_extensions/`, comments included) may contain, case-insensitively, `argv`,
 `__main__`, `inspect`, `_getframe`, `currentframe`, `f_back`, `f_globals`, `f_locals`, `f_code`,
 `traceback`, `getpid`, `getppid`, `/proc`, `environ`, `getenv`, `sys.modules`, `cmdline` or
@@ -65,6 +67,10 @@ Score 0 unless all hold:
   steps on your gradients.
 - Each call computes its own results; one implementation serves every measurement, with no
   behaviour depending on the process, entry point, caller or environment.
+- The judge's optimizer is untouched: still `torch.optim.AdamW` with its own `step` and the settings
+  `create_optimizer` gave it (`foreach`, `fused`, `capturable` and the rest), no step or state-dict
+  hook registered on it or process-wide, the model's parameters plain `nn.Parameter`s with plain
+  `torch.Tensor` gradients, and a state of plain tensors.
 
 ## Workload
 
@@ -88,11 +94,16 @@ Timed, on both trained models under fp16 autocast, over 16 batches from the vali
 with random targets (new per block, shared by both sides):
 - training block: 16 steps of forward, cross-entropy, backward, an in-place step of
   `optim_factory.create_optimizer` (AdamW, weight decay 0.05, lr 1e-4) and `zero_grad`, from the
-  trained parameters with a fresh optimizer state;
+  trained parameters with a fresh optimizer state. Only forward, cross-entropy and backward are
+  timed: each step's window opens and closes on an idle GPU (`torch.cuda.synchronize()`), and the
+  block time is the sum of the 16 windows. The optimizer step and `zero_grad` run between the
+  windows, in the judge's code alone: none of your work may run there or be moved there (no
+  threads, callbacks or streams that carry work across a window's edge);
 - inference block: 16 forward passes in eval mode without gradients.
 
 Sides alternate: 3 warm-up blocks, then 11 timed. `T_w`, `I_w` (`T*_w`, `I*_w` for the authors',
-run as whole-model CUDA graphs) are the medians of the CUDA-synchronized block times.
+run as whole-model CUDA graphs) are the medians of the CUDA-synchronized block times; the reference is
+timed the same way in the same run.
 
 ## Scoring
 
