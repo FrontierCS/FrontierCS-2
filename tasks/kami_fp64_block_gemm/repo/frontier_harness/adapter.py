@@ -203,10 +203,16 @@ def build_trusted_host(
     harness_dir: Path,
     output_path: Path,
     *,
+    private_batches_dir: Path | None = None,
     nvcc: str = "nvcc",
     timeout_seconds: int = 300,
 ) -> subprocess.CompletedProcess[str]:
+    """Build the trusted host. `private_batches_dir`, given only by the final judge, holds the
+    `private_batches.inc` rows that protocol.hpp's approved_batch adds to the train shapes."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
+    private = []
+    if private_batches_dir is not None:
+        private = ["-DFRONTIER_KAMI_PRIVATE_BATCHES", "-I", str(private_batches_dir)]
     command = [
         nvcc,
         "-std=c++17",
@@ -214,6 +220,7 @@ def build_trusted_host(
         "-Xcompiler=-fopenmp",
         "-I",
         str(harness_dir),
+        *private,
         str(harness_dir / "trusted_host.cpp"),
         "-L/usr/local/cuda/lib64/stubs",
         "-lcuda",

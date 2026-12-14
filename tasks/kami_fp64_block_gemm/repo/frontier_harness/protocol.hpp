@@ -78,15 +78,22 @@ inline double sample_value(
         -kValueScaleLog2);
 }
 
+// The train shapes' batch counts. The final judge builds the trusted host with
+// FRONTIER_KAMI_PRIVATE_BATCHES defined, adding its verifier-only shapes' {m, n, k, batch} rows
+// from a private_batches.inc that no agent-visible tree holds.
 inline int approved_batch(int m, int n, int k) {
     if (m == 16 && n == 16 && k == 24) return 65536;
     if (m == 32 && n == 64 && k == 48) return 8192;
     if (m == 64 && n == 64 && k == 32) return 8192;
     if (m == 128 && n == 64 && k == 64) return 4096;
-    if (m == 16 && n == 16 && k == 48) return 65536;
-    if (m == 32 && n == 64 && k == 24) return 16384;
-    if (m == 64 && n == 64 && k == 64) return 8192;
-    if (m == 128 && n == 64 && k == 32) return 4096;
+#ifdef FRONTIER_KAMI_PRIVATE_BATCHES
+    constexpr int kPrivateBatches[][4] = {
+#include "private_batches.inc"
+    };
+    for (const auto &row : kPrivateBatches) {
+        if (row[0] == m && row[1] == n && row[2] == k) return row[3];
+    }
+#endif
     return 0;
 }
 

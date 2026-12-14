@@ -74,7 +74,7 @@ Options parse_options(int argc, char **argv) {
     }
     if (options.candidate.empty()) throw std::runtime_error("--candidate is required");
     if (options.batch != fk::approved_batch(options.m, options.n, options.k)) {
-        throw std::runtime_error("batch does not match the public shape-adaptive table");
+        throw std::runtime_error("batch does not match the approved shape-adaptive table");
     }
     if (options.batch < fk::kMinimumBatch) {
         throw std::runtime_error("batch is below the public scheduling floor");

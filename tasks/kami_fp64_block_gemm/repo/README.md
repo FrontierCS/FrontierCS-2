@@ -87,7 +87,9 @@ per phase, tensor, CTA and element; seeds are withheld.
 | 128×64×64 | (8, 8) | 4,096 | 4,294,967,296 | 640 MiB | 896 MiB |
 
 - Train runs these four points. Final reruns them with the same (withheld) train seeds plus four
-  hidden points (shapes absent from train, independent seeds).
+  hidden points (shapes absent from train, independent seeds). The public batch tables
+  (`frontier_harness/protocol.py` and `protocol.hpp`) list only the train points; the final judge
+  gives the trusted host the hidden points' batch counts itself.
 - Host and device data are each at most 1 GiB; every batch has at least 4,096 CTAs.
 - Per workload the trusted host prepares one batch and its CPU golden output, then runs candidate
   and reference in six alternating repetitions (three candidate-first, three reference-first),

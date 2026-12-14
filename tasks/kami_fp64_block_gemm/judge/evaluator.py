@@ -327,8 +327,16 @@ def _compile_module(tree: Path, workload: Workload, output: Path) -> tuple[str, 
     return report["rendered_sha256"], report["stderr"]
 
 
-def _compile_trusted_host(output: Path) -> None:
-    proc = build_trusted_host(HARNESS_DIR, output)
+def _compile_trusted_host(output: Path, private: tuple[Workload, ...]) -> None:
+    """The public header approves only the train shapes' batches; `private` (the final's hidden
+    workloads) adds its rows from a private_batches.inc written beside the host, never shipped."""
+    private_dir = None
+    if private:
+        private_dir = output.parent / "private-batches"
+        private_dir.mkdir()
+        (private_dir / "private_batches.inc").write_text("".join(
+            f"{{{w.m}, {w.n}, {w.k}, {w.batch_count}}},\n" for w in private), encoding="utf-8")
+    proc = build_trusted_host(HARNESS_DIR, output, private_batches_dir=private_dir)
     if proc.returncode != 0 or not output.is_file():
         detail = (proc.stderr or proc.stdout).strip().splitlines()
         raise RuntimeError(
@@ -476,9 +484,10 @@ def evaluate(tree: str) -> tuple[float, float, str, dict]:
         # verification) when it is compiled.
         _validate_device_region(candidate_tree)
 
+        final = os.environ.get("FRONTIER_SUBMISSION_ROLE") == "final"
+        suite = FINAL_SUITE if final else DEV_SUITE
         trusted_host = scratch / "trusted_host"
-        _compile_trusted_host(trusted_host)
-        suite = FINAL_SUITE if os.environ.get("FRONTIER_SUBMISSION_ROLE") == "final" else DEV_SUITE
+        _compile_trusted_host(trusted_host, HIDDEN_SUITE if final else ())
         candidate_values: list[float] = []
         reference_values: list[float] = []
         private_rows: list[dict[str, Any]] = []
