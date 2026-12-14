@@ -24,6 +24,8 @@ executed; the task is CPU-only.
 
 Everything else is fixed. In `rewrites.rs`, `systolic_array` and `systolic_array_with_blocking`
 stay byte-identical and defined once, and `constrain_access` verbatim (else `out_of_scope`).
+No code may delete e-nodes: `Analysis::modify`, or anything else, must not remove a node from an
+e-class (see Correctness).
 Rejected as `content_policy`:
 - in `rewrites.rs` outside those two functions, comments included: `SystolicArray` and any word
   starting with it, `RelayOperatorCall`, `AcceleratorCall`;
@@ -129,8 +131,9 @@ over 180 s; an analysis crash elsewhere; a measurement crash or one over 60 s; a
 non-positive time; a process over 3072 MiB of memory, 64 MiB per file or 2097152 bytes of
 stdout; the evaluation timeout. A measurement crashes if a generic rule adds an accelerator or
 opaque-call node (`SystolicArray…`, `AcceleratorCall`, `RelayOperatorCall`) not already present,
-or the original leaves the root e-class. A witness that fails verification only sets `D = 0` for
-that workload (see Scoring).
+the original leaves the root e-class, or an e-node disappears from its e-class: one of the
+original's, one a fixed mapping added, or one present at the start of a Runner iteration. A
+witness that fails verification only sets `D = 0` for that workload (see Scoring).
 
 ## Workload
 
@@ -156,9 +159,11 @@ in `{2,3}`. Items and non-concatenated outer dimensions match; one concatenates 
 left-outer), one on axis 3 (last right-outer).
 
 Each workload runs three searches on a fresh e-graph and `egg::Runner` limited to 30 iterations,
-100000 nodes and 10 s (a limit just ends the search). Time is
-`Runner::report().total_time`, median of three; nothing else is timed. Growth is final minus
-initial node count, maximum of three. The reference is measured alternately in the same evaluation.
+100000 nodes and 10 s (a limit just ends the search). Time is building the e-graph
+(`add_expr` and `rebuild`, where your analysis's `make`, `merge` and `modify` run) plus
+`Runner::report().total_time`, median of three. Growth is the final node count minus the
+original's node count (its distinct e-nodes, before any analysis runs), maximum of three. The
+reference is measured alternately in the same evaluation.
 
 ## Scoring
 

@@ -6,8 +6,8 @@ use ndarray::{ArrayD, Dimension, IxDyn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{self, Read};
-use std::time::Duration;
-use std::sync::Arc;
+use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 mod fixed_mapping;
 mod analysis_contract;
 
@@ -175,8 +175,81 @@ fn generic_rules() -> Vec<Rewrite<Language, MyAnalysis>> {
     rules
 }
 
+/// E-nodes that must stay in the e-graph until the end of a search: the original's, those each
+/// fixed mapping adds, and every node present when rules search (the start of an iteration).
+#[derive(Default)]
+struct Kept {
+    required: Vec<(Language, Id)>,
+    seen: Vec<(Id, Vec<Language>)>,
+}
+
+impl Kept {
+    /// Asserts that each kept e-node is still in its e-class, then keeps the classes as they are
+    /// now. Called on a rebuilt e-graph, whose class nodes are canonical and sorted.
+    fn check(&mut self, graph: &EGraph<Language, MyAnalysis>) {
+        let seen = self.seen.iter().flat_map(|(class, nodes)| nodes.iter().map(move |node| (node, *class)));
+        assert!(self.required.iter().map(|(node, class)| (node, *class)).chain(seen).all(|(node, class)| {
+            graph[class].nodes.binary_search(&node.clone().map_children(|child| graph.find(child))).is_ok()
+        }));
+        self.seen = graph.classes().map(|class| (class.id, class.nodes.clone())).collect();
+    }
+}
+
+/// The e-nodes a fixed mapping adds for one match, found by lookup once it has applied.
+fn mapped_nodes(graph: &EGraph<Language, MyAnalysis>, left: Id, right: Id, blocked: bool) -> Option<Vec<(Language, Id)>> {
+    let (rows, cols) = match &graph[right].data {
+        _ if blocked => (1, 1),
+        MyAnalysisData::AccessPattern(access) if access.shape.ndim() == 1 && access.item_shape.ndim() == 1 =>
+            (access.item_shape.slice()[0], access.shape.slice()[0]),
+        _ => return None,
+    };
+    let mut nodes = Vec::new();
+    let mut find = |node: Language| -> Option<Id> {
+        let id = graph.lookup(node.clone())?;
+        nodes.push((node, id));
+        Some(id)
+    };
+    let one = find(Language::Num(1))?;
+    let zero = find(Language::Num(0))?;
+    let list = find(Language::List(vec![one, zero].into_boxed_slice()))?;
+    let transposed = find(Language::AccessTranspose([right, list]))?;
+    let access = find(Language::Access([transposed, zero]))?;
+    let children = [find(Language::Num(rows as i64))?, find(Language::Num(cols as i64))?, left, access];
+    find(if blocked { Language::SystolicArrayWithBlocking(children) } else { Language::SystolicArray(children) })?;
+    Some(nodes)
+}
+
+struct MappingApplier {
+    inner: Arc<dyn Applier<Language, MyAnalysis> + Send + Sync>,
+    blocked: bool,
+    operands: [egg::Var; 2],
+    kept: Arc<Mutex<Kept>>,
+}
+impl Applier<Language, MyAnalysis> for MappingApplier {
+    fn apply_one(&self, graph: &mut EGraph<Language, MyAnalysis>, class: Id, substitution: &Subst, ast: Option<&PatternAst<Language>>, name: Symbol) -> Vec<Id> {
+        let result = self.inner.apply_one(graph, class, substitution, ast, name);
+        if !result.is_empty() {
+            let added = mapped_nodes(graph, substitution[self.operands[0]], substitution[self.operands[1]], self.blocked);
+            self.kept.lock().unwrap().required.extend(added.unwrap());
+        }
+        result
+    }
+}
+
 fn trusted_mapping_rules() -> Vec<Rewrite<Language, MyAnalysis>> {
     vec![fixed_mapping::systolic_array(), fixed_mapping::systolic_array_with_blocking(1, 1)]
+}
+
+/// The fixed mappings, each recording the e-nodes it adds in `kept`.
+fn kept_mapping_rules(kept: &Arc<Mutex<Kept>>) -> Vec<Rewrite<Language, MyAnalysis>> {
+    let mut rules = trusted_mapping_rules();
+    for (rule, blocked) in rules.iter_mut().zip([false, true]) {
+        rule.applier = Arc::new(MappingApplier {
+            inner: rule.applier.clone(), blocked, kept: kept.clone(),
+            operands: ["?access-1".parse().unwrap(), "?access-2".parse().unwrap()],
+        });
+    }
+    rules
 }
 
 fn measure(workload: &Workload) -> Measurement {
@@ -184,18 +257,36 @@ fn measure(workload: &Workload) -> Measurement {
     let mut times = Vec::new();
     let mut growth = Vec::new();
     let mut witnesses: Vec<Option<String>> = Vec::new();
+    // Growth counts from the original's own e-nodes, before any analysis hook can act.
+    let mut pristine = EGraph::<Language, ()>::new(());
+    pristine.add_expr(&expression);
+    pristine.rebuild();
+    let initial = pristine.total_number_of_nodes();
     for _ in 0..3 {
         let mut graph = EGraph::new(analysis(workload));
+        // The clock starts before the e-graph is built: `Analysis::modify` runs inside
+        // `add_expr` and `rebuild`, so any work it does there is timed.
+        let started = Instant::now();
         let root = graph.add_expr(&expression);
         graph.rebuild();
-        let initial = graph.total_number_of_nodes();
+        let build_time = started.elapsed().as_secs_f64();
+        let ids = graph.lookup_expr_ids(&expression).unwrap();
+        let kept = Arc::new(Mutex::new(Kept {
+            required: expression.as_ref().iter().zip(&ids)
+                .map(|(node, class)| (node.clone().map_children(|child| ids[usize::from(child)]), *class)).collect(),
+            seen: Vec::new(),
+        }));
         let mut rules = generic_rules();
-        rules.extend(trusted_mapping_rules());
+        rules.extend(kept_mapping_rules(&kept));
+        let hook_kept = kept.clone();
         let runner = Runner::<_, _, ()>::new(MyAnalysis::default())
             .with_egraph(graph).with_iter_limit(30).with_node_limit(100_000)
-            .with_time_limit(Duration::from_secs(10)).run(&rules);
+            .with_time_limit(Duration::from_secs(10))
+            .with_hook(move |runner| { hook_kept.lock().unwrap().check(&runner.egraph); Ok(()) })
+            .run(&rules);
+        kept.lock().unwrap().check(&runner.egraph);
         let report = runner.report();
-        times.push(report.total_time);
+        times.push(build_time + report.total_time);
         let current_growth = report.egraph_nodes.checked_sub(initial).unwrap();
         growth.push(current_growth);
         let extracted = Extractor::new(&runner.egraph, MappedCost).find_best(root).1;
