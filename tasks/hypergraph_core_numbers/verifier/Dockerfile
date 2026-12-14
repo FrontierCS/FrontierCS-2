@@ -33,21 +33,29 @@ RUN --mount=type=bind,from=task-tools,source=/verifier-permissions.sh,target=/ve
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
+# The judge's maintenance tests (`test_evaluator.py`), which the evaluator never reads, are left
+# out of both judges' copies, each made in a stage of its own, so that they are in none of either
+# image's layers.
+FROM common AS judge-eval
+COPY judge /judge
+RUN rm --recursive --force /judge/test_evaluator.py
+RUN test ! -e /judge/test_evaluator.py
+
 # The graded graphs, and the manifest that gives the parameters they were generated with, are
 # for the final evaluation alone. The train judge's copy of the judge is made without them, in
 # a stage of its own, from which the train judge's image copies it, so that they are in none
 # of its layers.
 FROM common AS judge-train
 COPY judge /judge
-RUN rm --recursive --force /judge/workloads/graded-a.adj /judge/workloads/graded-b.adj /judge/artifact_manifest.json
-RUN test ! -e /judge/workloads/graded-a.adj && test ! -e /judge/workloads/graded-b.adj && test ! -e /judge/artifact_manifest.json
+RUN rm --recursive --force /judge/workloads/graded-a.adj /judge/workloads/graded-b.adj /judge/artifact_manifest.json /judge/test_evaluator.py
+RUN test ! -e /judge/workloads/graded-a.adj && test ! -e /judge/workloads/graded-b.adj && test ! -e /judge/artifact_manifest.json && test ! -e /judge/test_evaluator.py
 
 # The train judge's image: the judge without the graded graphs.
 FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 USER 65532:65532
 
-# The final judge's image: the judge as it is.
+# The final judge's image: the judge without its tests.
 FROM common AS eval
-COPY --chmod=a+rX,a-w judge /opt/frontier/task
+COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
 USER 65532:65532

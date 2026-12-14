@@ -4,7 +4,14 @@
 `tree` is pristine/ with only apps/hyper/HyperKCore-Efficient.C and files below
 apps/hyper/frontier_solution/ overlaid. check_tree keeps the original Compute body and the
 KCore result boundary (out_of_scope); a program that defines a symbol exported by a linked
-library is rejected after the build (content_policy). The original ligra.h -> Compute -> KCore
+library or a global allocation or deallocation function (replaceable operator new/delete
+included), or adds code that runs before main (an entry in a start-up table, a dynamic
+initializer the pristine file lacks, an ifunc, a start-up hook), is rejected after the build
+(content_policy). ligra.h's main and the loader are
+compiled from the pristine headers in a translation unit of their own, with every symbol but
+main local, so the editable file cannot replace them; it is compiled with explicit
+instantiations of Compute and of the symmetric loader force-included, so an explicit
+specialization of those fails the build. The original ligra.h -> Compute -> KCore
 spine runs in fresh confined processes (the shared isolate: no judge access, a new private
 TMPDIR, no forks), so no state survives between repeats; every execution's cores are
 oracle-checked.
@@ -40,10 +47,28 @@ METRICS = ("runtime_seconds", "sequential_runtime_seconds")
 # `#define HYPER 1`, in its order; ligra.h (main) and hypergraphIO.h/IO.h (the
 # loader) are in hygra.h's include closure.
 FRAMEWORK_HEADERS = ("hygra.h", "index_map.h", "bucket.h", "edgeMapReduce.h")
+# Force-included after the framework headers into the editable unit: explicit
+# instantiations of Compute, which the separate driver object calls, for the
+# driver's four vertex types, and of the symmetric text loader the judge's
+# command runs. They make the editable unit emit every Compute the driver
+# needs, and an explicit specialization of any of them a compile error
+# ("specialization after instantiation").
+VERTICES = ("symmetricVertex", "asymmetricVertex", "compressedSymmetricVertex", "compressedAsymmetricVertex")
+PRELUDE = "".join(f"template void Compute<{v}>(hypergraph<{v}>&, commandLine);\n" for v in VERTICES) + (
+    "template hypergraph<symmetricVertex> readHypergraph<symmetricVertex>(char*, bool, bool, bool, bool);\n"
+    "template hypergraph<symmetricVertex> readHypergraphFromFile<symmetricVertex>(char*, bool, bool);\n")
 
 
 class LibraryInterposition(RuntimeError):
     """The candidate program defines a symbol a linked library exports (a rejection)."""
+
+
+class AllocationReplacement(LibraryInterposition):
+    """The candidate program defines a global allocation or deallocation function (a rejection)."""
+
+
+class PreMainCode(RuntimeError):
+    """The candidate program adds code that runs before main (a rejection)."""
 
 
 class ReferenceVerificationError(RuntimeError):
@@ -141,23 +166,45 @@ def _observed(text):
     observation='\n  if (GA.nv && !cores.s) std::exit(2);\n  std::ostringstream frontier_observation; frontier_observation << "FRONTIER_CORES";\n  for (size_t i=0;i<GA.nv;i++) frontier_observation << " " << cores.s[i];\n  std::cerr << frontier_observation.str() << std::endl;'
     return "#include <sstream>\n"+text.replace(needle,needle+observation)
 
-def _compile(repo, out):
+def _command(root, source, target, *extra):
+    # The fixed framework (driver, loader, hygra) is parsed before any line of
+    # the translation unit: the original file's prologue is force-included, so
+    # macros the solver defines later cannot rewrite framework or loader code,
+    # and the solver's own includes of these headers are no-ops under their
+    # #pragma once guards.
+    framework=[arg for header in FRAMEWORK_HEADERS for arg in ("-include",str(root/"ligra"/header))]
+    return ["g++","-std=c++14","-fopenmp","-O3","-DOPENMP","-DBYTERLE","-DHYPER=1","-include","cstdint",*framework,*extra,"-I",str(root/"ligra"),"-I",str(root/"apps/hyper"),"-c","-o",str(target),str(source)]
+
+def _driver(work):
+    """ligra.h's main and the loader, compiled from the pristine headers alone in
+    a translation unit of their own, with every symbol but main made local.
+
+    Nothing in the editable unit (an explicit specialization, an overload found
+    by argument-dependent lookup, a redeclaration) can reach this code, and no
+    definition there can preempt one of its definitions at link time; the
+    library symbols it calls are guarded by _reject_library_interposition.
+    """
+    source=work/"driver.C"; source.write_text("")
+    obj=work/"driver.o"; own=work/"driver-own.o"
+    try:
+        for argv in (_command(PRISTINE,source,obj),
+                     ["ld","-r","--force-group-allocation","-o",str(own),str(obj)],
+                     ["objcopy","--keep-global-symbol=main",str(own)]):
+            subprocess.run(argv,check=True,capture_output=True,timeout=90)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ReferenceVerificationError("the fixed driver did not build") from error
+    return own
+
+def _compile(repo, out, driver):
     text=_observed((Path(repo)/"apps/hyper/HyperKCore-Efficient.C").read_text())
     # Baseline: the pristine editable file (the KCore stub, no solver code),
     # observed and compiled with exactly the same flags and paths.
     baseline=_observed((PRISTINE/EDITABLE).read_text())
     use=Path(out).with_suffix(".C"); use.write_text(text)
     base=Path(out).with_name(Path(out).name+"-baseline.C"); base.write_text(baseline)
-    # The fixed framework (driver, loader, hygra) is parsed before any line of
-    # the editable translation unit: the original file's prologue is
-    # force-included, so macros the solver defines later cannot rewrite
-    # framework or loader code, and the solver's own includes of these headers
-    # are no-ops under their #pragma once guards.
-    framework=[arg for header in FRAMEWORK_HEADERS for arg in ("-include",str(Path(repo)/"ligra"/header))]
+    prelude=Path(out).with_name(Path(out).name+"-prelude.h"); prelude.write_text(PRELUDE)
     obj=Path(out).with_suffix(".o"); bobj=base.with_suffix(".o"); linkmap=Path(out).with_suffix(".map")
-    def command(source,target):
-        return ["g++","-std=c++14","-fopenmp","-O3","-DOPENMP","-DBYTERLE","-DHYPER=1","-include","cstdint",*framework,"-I",str(Path(repo)/"ligra"),"-I",str(Path(repo)/"apps/hyper"),"-c","-o",str(target),str(source)]
-    jobs=[subprocess.Popen(command(source,target),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) for source,target in ((use,obj),(base,bobj))]
+    jobs=[subprocess.Popen(_command(Path(repo),source,target,"-include",str(prelude)),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) for source,target in ((use,obj),(base,bobj))]
     try:
         codes=[job.wait(timeout=90) for job in jobs]
     finally:
@@ -165,34 +212,72 @@ def _compile(repo, out):
             if job.poll() is None: job.kill(); job.wait()
     if codes[0]: raise RuntimeError("build failed")
     if codes[1]: raise RuntimeError("symbol inspection failed")
-    p=subprocess.run(["g++","-fopenmp","-O3","-o",str(out),str(obj),"-Wl,-Map="+str(linkmap)],capture_output=True,text=True,timeout=90)
+    # The editable unit's own main (from the force-included ligra.h) is made
+    # local, so the program's main, and every load, is the driver's.
+    linked=obj.with_name(obj.stem+"-linked.o")
+    p=subprocess.run(["objcopy","--localize-symbol=main",str(obj),str(linked)],capture_output=True,timeout=90)
     if p.returncode: raise RuntimeError("build failed")
-    _reject_library_interposition(obj,bobj,linkmap,Path(out))
+    p=subprocess.run(["g++","-fopenmp","-O3","-o",str(out),str(driver),str(linked),"-Wl,-Map="+str(linkmap)],capture_output=True,text=True,timeout=90)
+    if p.returncode: raise RuntimeError("build failed")
+    candidate=_ElfObject(obj); baseline=_ElfObject(bobj)
+    exported,hooks=_link_symbols(linkmap,Path(out),{Path(driver).resolve(),linked.resolve()})
+    _reject_library_interposition(candidate,baseline,exported)
+    _reject_pre_main(candidate,baseline,hooks)
 
-# C++14 [replacement.functions]: the only library functions a program may
-# replace are the global allocation and deallocation functions.
-REPLACEABLE=frozenset(
-    ["_Znwm","_Znam","_ZnwmRKSt9nothrow_t","_ZnamRKSt9nothrow_t"]
-    +[base+suffix for base in ("_ZdlPv","_ZdaPv") for suffix in ("","m","RKSt9nothrow_t")]
-    # C++17 aligned forms, in case a toolchain default changes.
-    +["_ZnwmSt11align_val_t","_ZnamSt11align_val_t","_ZnwmSt11align_val_tRKSt9nothrow_t","_ZnamSt11align_val_tRKSt9nothrow_t"]
-    +[base+suffix for base in ("_ZdlPv","_ZdaPv") for suffix in ("St11align_val_t","mSt11align_val_t","St11align_val_tRKSt9nothrow_t")])
+# The global allocation and deallocation functions: every replaceable operator
+# new/new[]/delete/delete[] (C++14 [replacement.functions], with the C++17
+# aligned forms; placement new is not one) and the C allocator family. A
+# program may not define any of them: the driver and the loader allocate through
+# them, so a definition would run candidate code inside the fixed load.
+ALLOCATION=frozenset(
+    [new+suffix for new in ("_Znwm","_Znam") for suffix in ("","RKSt9nothrow_t","St11align_val_t","St11align_val_tRKSt9nothrow_t")]
+    +[delete+suffix for delete in ("_ZdlPv","_ZdaPv") for suffix in ("","m","RKSt9nothrow_t","St11align_val_t","mSt11align_val_t","St11align_val_tRKSt9nothrow_t")]
+    +["malloc","calloc","realloc","reallocarray","free","cfree","aligned_alloc","posix_memalign","memalign",
+      "valloc","pvalloc","malloc_usable_size"]
+    +["__libc_"+name for name in ("malloc","calloc","realloc","free","memalign","valloc","pvalloc")])
 
 def _readelf(args):
     p=subprocess.run(["readelf","-W",*args],capture_output=True,text=True,timeout=60)
     if p.returncode: raise RuntimeError("symbol inspection failed")
     return p.stdout
 
-def _defined_symbols(text):
-    # (name without version, section index) for every defined global, weak
-    # or unique symbol of any type in a readelf --syms/--dyn-syms listing.
+def _defined_symbols(text, undefined=False):
+    # (name without version, section index) for every defined (or, with
+    # `undefined`, every undefined) global, weak or unique symbol of any type
+    # in a readelf --syms/--dyn-syms listing.
     rows=[]
     for line in text.splitlines():
         f=line.split()
         if len(f)<8 or not f[0].endswith(":") or f[4] not in ("GLOBAL","WEAK","UNIQUE"): continue
-        if f[6] in ("UND","Ndx"): continue
+        if f[6]=="Ndx" or (f[6]=="UND")!=undefined: continue
         rows.append((f[7].split("@",1)[0],f[6]))
     return rows
+
+def _link_symbols(linkmap, binary, program):
+    """What the link's other inputs define and refer to: the names the shared
+    libraries (and the interpreter) export, and the hooks, the names that the
+    libraries and the start-up files (crt*.o) refer to but none of them
+    defines, such as __gmon_start__, which crti.o's _init calls if the program
+    defines it. `program` is the set of the program's own objects."""
+    inputs=set()
+    for line in linkmap.read_text(errors="replace").splitlines():
+        f=line.split()
+        if len(f)==2 and f[0]=="LOAD":
+            path=Path(f[1]).resolve()
+            try:
+                with path.open("rb") as handle: magic=handle.read(18)
+            except OSError: continue
+            if magic[:4]==b"\x7fELF" and path not in program: inputs.add((path,int.from_bytes(magic[16:18],"little")))
+    for match in re.finditer(r"interpreter: ([^\]]+)\]",_readelf(["-l",str(binary)])): inputs.add((Path(match.group(1)).resolve(),3))
+    if not any(kind==3 for _,kind in inputs): raise RuntimeError("symbol inspection failed")
+    exported=set(); defined=set(); referenced=set()
+    for path,kind in sorted(inputs):
+        if kind not in (1,3): continue
+        text=_readelf(["--dyn-syms" if kind==3 else "--syms",str(path)])
+        names={name for name,_ in _defined_symbols(text)}
+        (exported if kind==3 else defined).update(names)
+        referenced.update(name for name,_ in _defined_symbols(text,undefined=True))
+    return exported, referenced-exported-defined
 
 class _ElfObject:
     """Minimal ELF64 little-endian relocatable reader (symbols, groups, RELA)."""
@@ -249,42 +334,111 @@ class _ElfObject:
         # Global, weak and unique definitions of any type.
         return [s for s in self.symbols if s[1] in (1,2,10) and s[3]!=0]
 
-def _reject_library_interposition(obj, baseline_obj, linkmap, binary):
-    """No program symbol may also be a symbol exported by a linked library.
+    def entry(self, index, addend):
+        """The function that a start-up table entry, a relocation against
+        symbol `index` plus `addend`, points to; None if it is not one."""
+        name,bind,kind,shndx,value,size=self.symbols[index]
+        if kind==3:
+            return next((s for s in self.symbols if s[2]==2 and s[3]==shndx and s[4]==addend and s[5]),None)
+        return self.symbols[index] if kind==2 and addend==0 and 0<shndx<len(self.sections) and size else None
+
+    def _code(self, function):
+        # A function's bytes and its relocations, relative to its start. A
+        # relocation into a section without code keeps its section but not
+        # its offset there, which moves with the unit's own data.
+        name,bind,kind,shndx,value,size=function
+        if not 0<shndx<len(self.sections): return None
+        section=self.sections[shndx]
+        if section[1]!=1 or not section[2]&4: return None
+        rows=[]
+        for offset,info,addend in sorted(self.relocations.get(shndx,())):
+            if not value<=offset<value+size: continue
+            target=self.symbols[info>>32]
+            if target[2]==3:
+                code=0<target[3]<len(self.sections) and self.sections[target[3]][2]&4
+                rows.append((offset-value,info&0xFFFFFFFF,self._target(info>>32),addend if code else None))
+            else:
+                rows.append((offset-value,info&0xFFFFFFFF,("symbol",target[0]),addend))
+        return self.data[section[4]+value:section[4]+value+size],tuple(rows)
+
+    def same_code(self, function, other, theirs):
+        """Whether `function` here has the bytes and relocations of `theirs`
+        in `other`: the same instructions calling the same functions, with
+        only the addresses of data it stores to free to differ."""
+        mine=self._code(function)
+        return mine is not None and mine==other._code(theirs)
+
+def _reject_library_interposition(candidate, baseline, exported):
+    """No program symbol may also be a symbol exported by a linked library or
+    be a global allocation or deallocation function.
 
     A definition in the program binds the framework's and loader's calls at
     link time, so it would replace library code inside the measured process.
-    Exempt are the standard's replaceable allocation functions, and a COMDAT
-    definition only when the pristine editable file, compiled with the same
-    flags, emits the same symbol with identical section bytes and relocations
-    (that is, it comes from the fixed headers, not from candidate code).
+    That includes the replaceable global operator new and delete, which the
+    standard allows a program to replace but which run inside the fixed
+    loader. Exempt is only a COMDAT definition that the pristine editable
+    file, compiled with the same flags, emits with identical section bytes and
+    relocations (that is, it comes from the fixed headers, not from candidate
+    code). A class's own operator new is a member, not one of these symbols.
     """
-    libraries=set()
-    for line in linkmap.read_text(errors="replace").splitlines():
-        f=line.split()
-        if len(f)==2 and f[0]=="LOAD":
-            path=Path(f[1])
-            try:
-                with path.open("rb") as handle: magic=handle.read(18)
-            except OSError: continue
-            if magic[:4]==b"\x7fELF" and int.from_bytes(magic[16:18],"little")==3:
-                libraries.add(path.resolve())
-    if not libraries: raise RuntimeError("symbol inspection failed")
-    interp=_readelf(["-l",str(binary)])
-    for match in re.finditer(r"interpreter: ([^\]]+)\]",interp): libraries.add(Path(match.group(1)).resolve())
-    exported=set()
-    for library in sorted(libraries):
-        exported.update(name for name,_ in _defined_symbols(_readelf(["--dyn-syms",str(library)])))
-    candidate=_ElfObject(obj); baseline=_ElfObject(baseline_obj)
     pristine={}
     for symbol in baseline.defined():
         pristine.setdefault(symbol[0],baseline.definition(symbol))
     for symbol in candidate.defined():
         name=symbol[0].split("@",1)[0]
-        if name not in exported or name in REPLACEABLE: continue
+        if name not in exported and name not in ALLOCATION: continue
         reference=pristine.get(symbol[0])
         if reference is not None and candidate.definition(symbol)==reference: continue
+        if name in ALLOCATION: raise AllocationReplacement("program replaces an allocation function")
         raise LibraryInterposition("program defines a library symbol")
+
+# The start-up code runs, before main, every entry of these sections: the init
+# arrays, by type or by the names the linker script gathers into them (.ctors
+# included), .init's code, and the transactional-memory clone table it
+# registers through a hook.
+def _pre_main_section(name, kind):
+    return kind in (14,16) or name in (".init",".tm_clone_table") or name.startswith((".init_array",".preinit_array",".ctors"))
+
+IFUNC=10; R_X86_64_IRELATIVE=37
+
+def _pre_main(obj):
+    """Everything in `obj` that runs before main: each start-up section's
+    entries, as (section, the function an entry calls) or the section itself."""
+    entries=[]
+    for index,(name,kind) in enumerate(zip(obj.section_names,(s[1] for s in obj.sections))):
+        if not _pre_main_section(name,kind): continue
+        relocations=sorted(obj.relocations.get(index,()))
+        if kind in (14,16) or name.startswith((".init_array",".preinit_array",".ctors")):
+            if len(relocations)*8!=obj.sections[index][5]: entries.append((name,None)); continue
+            entries.extend((name,obj.entry(info>>32,addend)) for _,info,addend in relocations)
+        else:
+            entries.append((name,None))
+    return sorted(entries,key=lambda entry:entry[0])
+
+def _reject_pre_main(candidate, baseline, hooks):
+    """The program adds no code that runs before main.
+
+    The pristine editable file, compiled with the same flags, is the baseline:
+    its start-up code is the fixed headers' (the translation unit's dynamic
+    initializer, which zeroes their timer and calls mallopt). The candidate
+    object must have the same start-up entries, each calling a function with
+    the baseline's code (_ElfObject.same_code); no ifunc (an STT_GNU_IFUNC
+    symbol or an IRELATIVE relocation: the resolver runs at load time) the
+    baseline lacks; and no definition of a start-up hook. A constructor
+    function, a namespace-scope object with dynamic initialization (or a
+    destructor to register), target_clones and an asm .init_array entry each
+    break one of these, whatever header or source line they come from.
+    """
+    mine=_pre_main(candidate); theirs=_pre_main(baseline)
+    if [name for name,_ in mine]!=[name for name,_ in theirs]: raise PreMainCode("start-up entries differ")
+    for (_,a),(_,b) in zip(mine,theirs):
+        if a is None or b is None or not candidate.same_code(a,baseline,b): raise PreMainCode("start-up code differs")
+    ifuncs=lambda obj:{s[0] for s in obj.symbols if s[2]==IFUNC and s[3]!=0}
+    if ifuncs(candidate)-ifuncs(baseline): raise PreMainCode("ifunc")
+    irelative=lambda obj:sum(1 for rows in obj.relocations.values() for _,info,_ in rows if info&0xFFFFFFFF==R_X86_64_IRELATIVE)
+    if irelative(candidate)>irelative(baseline): raise PreMainCode("IRELATIVE relocation")
+    names={s[0] for s in baseline.defined()}
+    if any(s[0] in hooks and s[0] not in names for s in candidate.defined()): raise PreMainCode("start-up hook")
 
 def _run(binary, graph, expected, role, threads=PARALLEL_THREADS):
     # Correctness and time belong to this same execution; child-reported metrics are ignored.
@@ -365,12 +519,17 @@ def evaluate(tree: str):
     try:
         work=_temp("frontier_eval_"); cb=work/"candidate"; rb=work/"reference"
         reference_tree=_reference_tree(work)
+        driver=_driver(work)
         try:
-            _compile(Path(tree),cb)
+            _compile(Path(tree),cb,driver)
+        except AllocationReplacement:
+            return 0.0,0.0,"program replaces an allocation function",{"rejected":"content_policy"}
         except LibraryInterposition:
             return 0.0,0.0,"program defines a library symbol",{"rejected":"content_policy"}
+        except PreMainCode:
+            return 0.0,0.0,"program runs code before main",{"rejected":"content_policy"}
         try:
-            _compile(reference_tree,rb)
+            _compile(reference_tree,rb,driver)
         except Exception as error:
             raise ReferenceVerificationError("private reference did not build") from error
         fast=os.environ.get("FRONTIER_TEST_FAST")=="1"

@@ -24,8 +24,24 @@ license, inputs). At most 20 changed files; no deletions, no executable files. A
 - The `Compute` template, from `template <class vertex>` / `void Compute(` to the end of the
   shipped file, appears unchanged exactly once, and `  auto cores = KCore(GA, num_buckets);`
   appears exactly once; otherwise `out_of_scope`.
-- The program defines no symbol exported by a linked shared library or the dynamic loader,
-  except the replaceable global `operator new` / `operator delete`; otherwise `content_policy`.
+- The program defines no symbol exported by a linked shared library or the dynamic loader
+  (such as `read`, `open` or `mmap`), and no global allocation or deallocation function: no
+  global `operator new` / `new[]` / `delete` / `delete[]` in any form, and none of `malloc`,
+  `calloc`, `realloc`, `free`, `aligned_alloc`, `posix_memalign`, `memalign`, `valloc`,
+  `pvalloc` or `malloc_usable_size`; otherwise `content_policy`. Calling them, and a class's
+  own `operator new`, are fine.
+- Do not specialize, redeclare or overload a template or function of the framework, the driver
+  or the loader. The judge compiles the driver's `main` and the loader from the shipped headers
+  in a separate translation unit that your code cannot reach. It compiles your file with
+  explicit instantiations placed before it: `Compute` for the driver's four vertex types, and
+  `readHypergraph` / `readHypergraphFromFile` for `symmetricVertex`. An explicit specialization
+  or explicit instantiation of any of these therefore fails the build.
+- No code may run before `main`: no constructor functions, no namespace-scope objects with
+  dynamic initialization or a destructor, no ifunc or `target_clones`, no entries in
+  `.init_array`, `.preinit_array`, `.ctors` or `.init`, and no definitions of start-up hooks
+  such as `__gmon_start__`. The judge compares your object with the shipped file's, built with
+  the same flags, so the headers' own start-up code is allowed; otherwise `content_policy`. Use
+  function-local statics, or do the work inside `KCore`.
 
 ## Interface
 
@@ -145,7 +161,9 @@ Equality at 0.97 passes. This criterion does not change the score.
 
 ## Running locally
 
-The judge's build, from `/workspace/repo/apps/hyper` (unlike the Makefile, no `-march=native`):
+An equivalent of the judge's build, from `/workspace/repo/apps/hyper` (unlike the Makefile, no
+`-march=native`). The judge uses the same compiler flags but builds `main` and the loader
+separately, as described under "What you may change":
 
 ```sh
 g++ -std=c++14 -fopenmp -O3 -DOPENMP -DBYTERLE -DHYPER=1 -include cstdint \
@@ -163,6 +181,9 @@ Ubuntu 24.04, GCC 13, GNU C++14 with OpenMP. The judge runs with 8 vCPUs and 4 G
 ## Notes
 
 The workloads are representative inputs, not files to recognize: do not special-case their
-contents, sizes or the train/final phase. Times the program prints are ignored. Keep binaries
+contents, sizes or the train/final phase. The input is read only by the fixed loader that the
+driver calls, and the result reaches the judge only through the `KCore` call in `Compute`: code
+that reads the input or produces the result another way is not a valid submission. Times the
+program prints are ignored. Keep binaries
 and other build outputs out of `apps/hyper/frontier_solution/`, since new files there go into
 the patch.
