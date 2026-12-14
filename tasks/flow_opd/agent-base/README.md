@@ -13,7 +13,9 @@ a git repository:
 The editable files are `flow_grpo/diffusers_patch/sd3_pipeline_with_logprob.py`,
 `flow_grpo/diffusers_patch/sd3_sde_with_logprob.py` and new or changed files below
 `flow_grpo/frontier_solution/`, at most 32 changed files. In the two retained modules only the
-bodies of `pipeline_with_logprob` and `sde_step_with_logprob` may change. Keep everything you write under `/workspace`.
+bodies of `pipeline_with_logprob` and `sde_step_with_logprob` may change. Your code runs in
+training only: the scored images come from the judge's own sampler, `frontier_evaluation.py`, on
+the saved EMA adapter. Keep everything you write under `/workspace`.
 
 On a GPU runner (see "Using a GPU" below), run the task's public build and benchmark
 entrypoints from the pushed repository:

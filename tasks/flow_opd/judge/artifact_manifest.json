@@ -61,6 +61,10 @@
       "reason": "Offline paths, bounded original-launcher execution, and optimizer/trajectory instrumentation; no sampler implementation."
     },
     {
+      "path": "frontier_evaluation.py",
+      "reason": "The judge's fixed endpoint sampler: generates and scores the held-out images from the saved EMA adapter in a process of its own, running no solver code."
+    },
+    {
       "path": "frontier_shim/accelerate",
       "reason": "Validates the original launcher arguments and invokes the original trainer with qualified single-process runtime adaptations."
     },

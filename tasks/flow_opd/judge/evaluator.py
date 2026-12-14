@@ -11,7 +11,10 @@ the transition guard, its run profile and corpus, the offline models and the GPU
 judge file or platform variable.
 
 Scoring. The retained launcher trains the student for 8 verified optimizer updates on the real
-single-OCR-teacher kl_only path, then generates one 512x512 image per prompt-and-seed workload.
+single-OCR-teacher kl_only path and saves the endpoint EMA adapter; the trainer then ends. The
+judge's own sampler (pristine/frontier_evaluation.py: 40 deterministic Euler steps, guidance 4.5)
+then generates one 512x512 image per prompt-and-seed workload from that saved adapter, in a second
+fresh isolate instance whose tree is the starter, so no submitted code runs in the scored images.
   raw_score = score_unbounded = 100 * mean ocr_reward over the scored suite (development in train,
   final in eval); 0 if any required workload is missing or invalid.
 Metric (per workload, beat_spec_workload_passes):
@@ -47,6 +50,11 @@ PRISTINE = TASK_DIR/'pristine'  # the starter repo the shared verifier applies t
 # {in}/judge: frontier_runtime.py finds the guard at parents[2]/judge/transition_checks.py.
 JUDGE_INPUTS = {'transition_checks.py': TASK_DIR/'judge'/'transition_checks.py'}
 INSTANCE_ENTRY = TASK_DIR/'judge'/'instance_entry.py'
+# The judge's endpoint sampler, in the starter, and what it reads and writes in its instance.
+EVALUATION_ENTRY = 'frontier_evaluation.py'
+EVALUATION_REPORT = 'evaluation.json'
+ADAPTER = 'adapter_model.safetensors'     # judge/judge/instance_entry.py ADAPTER
+EVALUATION_REJECTED = 3                    # frontier_evaluation.py REJECTED
 ENTRYPOINT = 'scripts/single_node/sd3_opd_example.sh'
 # The baked offline snapshots below FRONTIER_MODEL_ROOT (docker/*-gpu.Dockerfile base).
 MODEL_TARGETS = ('stable-diffusion-3.5-medium', 'SD3.5M-FlowGRPO-Text')
@@ -166,7 +174,53 @@ def launch_workload(tree, profile, output, deadline, model_root):
     result = json.loads(progress_path.read_text())
     if exit_code:
         result['complete'] = False
+    if result.get('complete') is True:
+        result.update(judge_evaluation(profile_path, output, deadline, model_root))
     return result
+
+
+def result_adapter_sha256(output):
+    """The SHA-256 of the adapter that the training run reports it saved."""
+    return json.loads((output/'progress.json').read_text()).get('endpoint_adapter_sha256')
+
+
+def judge_evaluation(profile_path, output, deadline, model_root):
+    """Generate and score the endpoint images with the judge's sampler on the run's saved EMA
+    adapter, in a fresh isolate instance whose tree is the starter (pristine/): the instance runs
+    the judge's frontier_evaluation.py and no submitted file. Returns the run report's endpoint
+    fields, or complete=False where the adapter itself cannot be evaluated."""
+    import isolate
+    adapter = output/ADAPTER
+    if adapter.is_symlink() or not adapter.is_file():
+        return {'complete': False}
+    remaining = deadline-time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('Total evaluation deadline exhausted.')
+    try:
+        run = isolate.run(
+            [sys.executable, '-I', '{work}/'+EVALUATION_ENTRY, '{in}/run-profile.json',
+             '{in}/'+ADAPTER, '{out}/'+EVALUATION_REPORT],
+            timeout_seconds=remaining, tree=PRISTINE,
+            inputs={'run-profile.json': profile_path, ADAPTER: adapter},
+            outputs=(EVALUATION_REPORT,), **sandbox_options(model_root))
+    except isolate.IsolateError as error:
+        raise TrustedEvaluationFailure('isolate_unavailable') from error
+    (output/'private-evaluation.log').write_bytes(run.stdout + run.stderr)
+    if run.timed_out:
+        raise TimeoutError('The judge sampler exceeded the deadline.')
+    if run.returncode == EVALUATION_REJECTED and run.limit is None:
+        return {'complete': False}
+    report = run.outputs.get(EVALUATION_REPORT)
+    if not run.ok or report is None:
+        raise TrustedEvaluationFailure('judge_sampler_failed')
+    report = json.loads(report)
+    if report['adapter_sha256'] != result_adapter_sha256(output):
+        return {'complete': False}
+    return {'ocr_rewards': report['ocr_rewards'],
+            'initial_evaluation_latent_sha256': report['initial_latent_sha256'],
+            'evaluation_image_sha256': report['image_sha256'],
+            'evaluated_adapter_sha256': report['adapter_sha256'],
+            'endpoint_sampler': 'judge'}
 
 
 def qualification():

@@ -175,8 +175,7 @@ def reload_ema_adapter(runtime, local):
         for name, expected in zip(original_names, local['ema'].ema_parameters))
     runtime.result['ema_adapter_reload'] = {'same_pinned_base_unchanged': True,
         'all_ema_parameters_equal': equal, 'parameter_count': len(original_names),
-        'reload_path': 'PEFT load_adapter onto the unchanged exact base',
-        'decoded_images_equal': None, 'ocr_equal': None}
+        'reload_path': 'PEFT load_adapter onto the unchanged exact base'}
     if not equal:
         raise ValueError('Saved adapter differs from endpoint EMA.')
     return model

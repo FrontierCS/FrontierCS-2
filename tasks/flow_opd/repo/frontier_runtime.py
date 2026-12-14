@@ -1,9 +1,13 @@
 """Task-owned runtime adapter; source-only draft, not GPU-qualified.
 
-Executes the retained shell launcher and trainer. All scientific sampling,
+Executes the retained shell launcher and trainer. All training sampling,
 reward, loss, backward and optimizer operations remain in upstream/solver code.
-Explicit profiles are required; this file contains no workload identities or
-reference implementation. Runtime hooks are instrumentation, not a sandbox.
+The trainer process ends once the endpoint EMA adapter is saved and checked; the
+held-out endpoint images are generated afterwards, from that saved adapter, by
+the fixed sampler in frontier_evaluation.py, in a process of its own that runs no
+solver code. Explicit profiles are required; this file contains no workload
+identities or reference implementation. Runtime hooks are instrumentation, not a
+sandbox.
 """
 from __future__ import annotations
 import argparse
@@ -131,8 +135,7 @@ class Runtime:
         self.output.mkdir(parents=True,exist_ok=True)
         self.start=time.monotonic(); self.updates=0; self.loss_calls=0
         self.rollouts=0; self.teacher_forwards=0; self.student_forwards=0
-        self.base_forwards=0; self.evaluation=False; self.eval_index=0
-        self.rewards=[]; self.eval_latent_hashes=[]
+        self.base_forwards=0
         self.result={'complete':False,'verified_optimizer_updates':0,
                      'backend':{'torch_version':torch.__version__,
                                 'cuda_version':torch.version.cuda,
@@ -279,7 +282,6 @@ class Runtime:
         self.result['bound_cpu_rng_sha256']=self.tensor_digest([torch.get_rng_state()])
         self.result['bound_cuda_rng_sha256']=self.tensor_digest([torch.cuda.get_rng_state()])
         self.result['rollout_fingerprints']=[]
-        self.result['evaluation_image_sha256']=[]
         pipeline=local['pipeline']; transformer=local['transformer']; teacher=local['ref_transformer']
         # Teacher is inference-only in the released path; set_adapter may have set
         # LoRA requires_grad back on. Freezing has no forward numerical effect.
@@ -287,7 +289,7 @@ class Runtime:
         def teacher_hook(module,args,kwargs): self.teacher_forwards+=1
         def student_hook(module,args,kwargs):
             self.student_forwards+=1
-            if not self.evaluation and getattr(module,'disable_adapters',False): self.base_forwards+=1
+            if getattr(module,'disable_adapters',False): self.base_forwards+=1
         teacher.register_forward_pre_hook(teacher_hook,with_kwargs=True)
         transformer.register_forward_pre_hook(student_hook,with_kwargs=True)
         original=namespace['pipeline_with_logprob']
@@ -333,32 +335,18 @@ class Runtime:
             return result
         namespace['_sde_step']=audited_step
         namespace['sde_step_with_logprob']=audited_step
+        # The solver's sampler runs for training rollouts only: the periodic held-out
+        # evaluation is suppressed (transform_trainer) and the endpoint images come from
+        # the judge's sampler (frontier_evaluation.py) after this process has ended.
         def audited_pipeline(pipe,*args,**kwargs):
-            if self.evaluation:
-                batch=len(kwargs['prompt_embeds'])
-                rows=self.profile['evaluation'][self.eval_index:self.eval_index+batch]
-                if len(rows)!=batch: raise ValueError('Evaluation batch exceeds frozen suite.')
-                generators=[torch.Generator(device=pipe._execution_device).manual_seed(r['seed']) for r in rows]
-                # Use the pipeline's authentic initial-latent preparation and reset
-                # it independently of training RNG consumption for every workload.
-                latents=pipe.prepare_latents(batch,pipe.transformer.config.in_channels,512,512,
-                    kwargs['prompt_embeds'].dtype,pipe._execution_device,generators,None).float()
-                kwargs['latents']=latents
-                kwargs['generator']=generators
-                self.eval_latent_hashes.extend(hashlib.sha256(x.detach().cpu().numpy().tobytes()).hexdigest() for x in latents)
-                self.eval_index+=batch
-            else:
-                self.rollouts+=1
+            self.rollouts+=1
             result=original(pipe,*args,**kwargs)
             images,latents,logps=result[:3]
-            if self.evaluation:
-                self.result['evaluation_image_sha256'].extend(self.tensor_digest([x]) for x in images)
-            else:
-                self.result['rollout_fingerprints'].append({
-                    'prompt_embeddings':self.tensor_digest([kwargs['prompt_embeds'],kwargs['pooled_prompt_embeds']]),
-                    'initial_latents':self.tensor_digest([latents[0]]),
-                    'final_latents':self.tensor_digest([latents[-1]]),
-                    'images':self.tensor_digest([images])})
+            self.result['rollout_fingerprints'].append({
+                'prompt_embeddings':self.tensor_digest([kwargs['prompt_embeds'],kwargs['pooled_prompt_embeds']]),
+                'initial_latents':self.tensor_digest([latents[0]]),
+                'final_latents':self.tensor_digest([latents[-1]]),
+                'images':self.tensor_digest([images])})
             steps=kwargs['num_inference_steps']
             if len(latents)!=steps+1 or len(logps)!=steps:
                 raise ValueError('Incomplete ordered trajectory.')
@@ -366,11 +354,8 @@ class Runtime:
                 raise ValueError('Invalid decoded image.')
             if not all(torch.isfinite(x).all() for x in latents):
                 raise ValueError('Nonfinite trajectory.')
-            if not self.evaluation:
-                if not all(x.shape==(images.shape[0],) and torch.isfinite(x).all() for x in logps):
-                    raise ValueError('Invalid rollout likelihoods.')
-            if self.evaluation and not all(bool((x==0).all()) for x in logps):
-                raise ValueError('Deterministic sampled log slots must be zero on support.')
+            if not all(x.shape==(images.shape[0],) and torch.isfinite(x).all() for x in logps):
+                raise ValueError('Invalid rollout likelihoods.')
             return result
         namespace['pipeline_with_logprob']=audited_pipeline
 
@@ -404,8 +389,9 @@ class Runtime:
         self.result['endpoint_ema_sha256']=self.tensor_digest(local['ema'].ema_parameters)
         if not any(not torch.equal(p.detach().cpu(),old) for p,old in zip(params,self.initial)):
             raise ValueError('Trainable state unchanged.')
-        # Save complete recoverable state before endpoint evaluation. Preserve on
-        # failure; resumption policy is controlled by the later qualification run.
+        # Save complete recoverable state and the EMA adapter that the judge's sampler
+        # evaluates. Preserve on failure; resumption policy is controlled by the later
+        # qualification run.
         accelerator=local['accelerator']
         # Accelerate 1.4 otherwise ignores output_dir for this upstream config.
         naming=accelerator.project_configuration.automatic_checkpoint_naming
@@ -421,42 +407,14 @@ class Runtime:
                               local['ema'],params,local['config'])
         from frontier_qualification import verify_checkpoint, reload_ema_adapter
         verify_checkpoint(self,local)
-        self.evaluation=True
-        original_reward=local['eval_reward_fn']
-        def capture(images,prompts,metadata,**kwargs):
-            details,extra=original_reward(images,prompts,metadata,**kwargs)
-            start=len(self.rewards); expected=self.profile['evaluation'][start:start+len(prompts)]
-            if [p['prompt'] for p in expected]!=prompts:
-                raise ValueError('Evaluation loader order or membership changed.')
-            self.rewards.extend(float(x) for x in details['ocr'])
-            return details,extra
-        namespace['eval'](local['pipeline'],local['test_dataloader'],local['text_encoders'],local['tokenizers'],
-                          local['config'],accelerator,local['global_step'],capture,local['executor'],
-                          local['autocast'],local['num_train_timesteps'],local['ema'],params)
-        if len(self.rewards)!=len(self.profile['evaluation']):
-            raise ValueError('Evaluation coverage incomplete.')
-        first_rewards=self.rewards[:]
-        first_latents=self.eval_latent_hashes[:]
-        first_images=self.result['evaluation_image_sha256'][:]
+        # The saved adapter, which the judge's sampler evaluates, must hold exactly the
+        # endpoint EMA weights.
         reloaded=reload_ema_adapter(self,local)
-        self.rewards=[]; self.eval_latent_hashes=[]; self.eval_index=0
-        self.result['evaluation_image_sha256']=[]
-        namespace['eval'](local['pipeline'],local['test_dataloader'],local['text_encoders'],local['tokenizers'],
-                          local['config'],accelerator,local['global_step'],capture,local['executor'],
-                          local['autocast'],local['num_train_timesteps'],local['ema'],params)
-        reload_receipt=self.result['ema_adapter_reload']
-        reload_receipt.update(decoded_images_equal=first_images==self.result['evaluation_image_sha256'],
-                              ocr_equal=first_rewards==self.rewards,
-                              initial_latents_equal=first_latents==self.eval_latent_hashes)
-        if not all(reload_receipt[key] for key in ('decoded_images_equal','ocr_equal','initial_latents_equal')):
-            raise ValueError('Reloaded EMA endpoint evaluation differs.')
         reloaded.set_adapter('default'); reloaded.delete_adapter('frontier_reload')
-        self.rewards=first_rewards; self.eval_latent_hashes=first_latents
-        self.result['evaluation_image_sha256']=first_images
+        saved=self.output/'checkpoints'/('checkpoint-'+str(local['global_step']))/'lora/adapter_model.safetensors'
+        self.result['endpoint_adapter_sha256']=hashlib.sha256(saved.read_bytes()).hexdigest()
         self.result['zero_noise_slots_normalized']=self.transition_probe.normalized_slots
-        self.result.update(complete=True,ocr_rewards=self.rewards,
-                           initial_evaluation_latent_sha256=self.eval_latent_hashes,
-                           rollout_batches=self.rollouts,teacher_forwards=self.teacher_forwards,
+        self.result.update(complete=True,rollout_batches=self.rollouts,teacher_forwards=self.teacher_forwards,
                            student_forwards=self.student_forwards,backward_calls=self.loss_calls,
                            elapsed_seconds=time.monotonic()-self.start,
                            max_memory_allocated_bytes=torch.cuda.max_memory_allocated())
@@ -496,6 +454,13 @@ def main():
                TRANSFORMERS_OFFLINE='1',WANDB_MODE='disabled',PYTHONDONTWRITEBYTECODE='1')
     env['PATH']=str(adapter/'frontier_shim')+os.pathsep+env['PATH']
     subprocess.run(['bash',ENTRYPOINT],check=True,env=env,timeout=p['max_runner_seconds'])
+    # The judge's endpoint sampler on the saved EMA adapter, as the judge runs it.
+    output=Path(args.output).resolve()
+    adapters=sorted(output.glob('checkpoints/checkpoint-*/lora/adapter_model.safetensors'))
+    if len(adapters)!=1: raise ValueError('The run must save exactly one adapter.')
+    subprocess.run([sys.executable,'-I',str(adapter/'frontier_evaluation.py'),
+                    str(Path(args.profile).resolve()),str(adapters[0]),str(output/'evaluation.json')],
+                   check=True,env=env,timeout=p['max_runner_seconds'])
 
 if __name__=='__main__':
     try: main()

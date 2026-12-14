@@ -6,8 +6,8 @@ and used on every real Verifier workload, not just structural verification.
 The run executes in a fresh instance of the shared isolate launcher
 (/opt/frontier/isolate.py; on the runner its userns backend): a copy of
 the patched tree, the staged inputs, the GPU and the offline models only; no
-judge file, no platform environment, nothing left behind. Its reports come back
-as files (REPORTS, files.json).
+judge file, no platform environment, nothing left behind. Its reports and its
+saved EMA adapter come back as files (REPORTS, ADAPTER, files.json).
 """
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import os
@@ -23,6 +23,9 @@ import isolate  # /opt/frontier, on the import path by frontier.pth
 # The run reports copied out of the instance (instance_entry.py) and its file listing.
 REPORTS = ('progress.json', 'effective_config.json', 'runtime_adaptations.json')
 FILE_LIST = 'files.json'
+# The run's saved endpoint EMA adapter (instance_entry.py ADAPTER), which the judge's sampler
+# evaluates in an instance of its own (evaluator.py).
+ADAPTER = 'adapter_model.safetensors'
 
 
 @contextmanager
@@ -88,7 +91,7 @@ class ShellWorkloadPlugin:
             result = isolate.run(
                 [sys.executable, '{in}/instance_entry.py', '{in}', '{out}', '{home}/run'],
                 timeout_seconds=remaining, tree=self.tree, inputs=self.inputs,
-                outputs=(*REPORTS, FILE_LIST), **self.sandbox)
+                outputs=(*REPORTS, FILE_LIST, ADAPTER), **self.sandbox)
         except isolate.IsolateError as error:
             self.infrastructure_error = error
             raise
