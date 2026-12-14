@@ -8,8 +8,8 @@
     "candidate": {
       "image": "agent_gpu",
       "lease_seconds": {
-        "eval": 1500,
-        "train": 1500
+        "eval": 1800,
+        "train": 1800
       },
       "max_concurrent": 2,
       "resources": {

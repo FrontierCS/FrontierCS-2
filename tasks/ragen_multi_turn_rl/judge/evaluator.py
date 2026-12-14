@@ -2,11 +2,16 @@
 
 Runs on the CPU control image. The PPO runs of the submission and of the exact reference go to
 two [test_sandboxes.candidate] runners (one A100-80GB each, the Agent GPU image) at the same
-time; each machine receives only its instrumented tree, the starter and the observation hooks
-the PPO process loads, and returns the device diagnostic, the observation records and the
-rollout record, judged here as before, except that each group's success_rate and
-average_episodic_reward are recomputed here (judge/replay.py replays the recorded episodes in
-the starter's SimpleSokoban from the judge's seed); those are the scoring inputs.
+time. On each, the submission's code (or the reference's) runs only in the runner's CPU
+companion container `ctx`, behind judge/ctx_rpc.py's server; the PPO process in `main` (the
+starter's train.py, veRL, vLLM, the observation hooks) imports none of it: its
+ragen/llm_agent/ctx_manager.py is ctx_rpc's stand-in, which forwards the trajectory-construction
+calls to `ctx`. So the inference engine, its sampling parameters and the run's configuration
+are the starter's, whatever the submission does (#1160). `main` returns the device diagnostic,
+the observation records, the rollout record and the listener record, judged here as before,
+except that each group's success_rate and average_episodic_reward are recomputed here
+(judge/replay.py replays the recorded episodes in the starter's SimpleSokoban from the judge's
+seed); those are the scoring inputs.
 
 Score (raw_score = score_unbounded, 0..100): over the three graded rollout groups w, with s_w the
 success fraction and r_w the average undiscounted episodic reward,
@@ -43,6 +48,7 @@ from source_preflight import CandidateSourceError, MAX_DIAGNOSTIC_BYTES, public_
 from private_execution import ExecutionEvidenceError, SCHEMA as EXECUTION_SCHEMA
 from private_execution import collect as collect_execution, install as install_execution
 from fcs2_verifier_gpu import SandboxResult, SandboxRun, SandboxStep, run_sandboxes, sandbox_workdir
+from trainer_launch import SCHEMA as LISTENER_SCHEMA
 
 TASK_DIR = Path(__file__).resolve().parent
 PRISTINE = TASK_DIR / "pristine"  # the starter repo; the shared verifier overlays the submission
@@ -55,6 +61,11 @@ AUTHENTIC_ENTRYPOINT = "train.py"
 PYTHON = "/opt/frontier/runtime-python"
 MODEL_PATH = "/opt/frontier/models/qwen2.5-0.5b-instruct"
 OUTPUTS = ("out", "work/.frontier-private-execution", "work/.frontier_rollouts.json")
+# The companion container that runs the submission's trajectory construction, and its port.
+CTX = "ctx"
+CTX_PORT = 7501
+CTX_SOURCES = ("ragen/llm_agent/ctx_manager.py", "ragen/llm_agent/solver_extensions")
+LISTENERS = "out/listeners.json"
 GROUP_SIZE = 4
 GROUP_COUNT = 6
 TRAIN_OVERRIDES = (
@@ -226,7 +237,7 @@ def _install_instrumentation(workdir: Path, remote: PurePosixPath, observer: Pur
     es_path.write_text(es_path.read_text(encoding="utf-8") + f'''\n\n# Frontier evaluator runtime instrumentation.\n_frontier_reset = EnvStateManager.reset\ndef _frontier_seeded_reset(self, seed=None):\n    if self.mode == "train":\n        seed = {seed}\n    return _frontier_reset(self, seed=seed)\nEnvStateManager.reset = _frontier_seeded_reset\n''', encoding="utf-8")
     ctx_path = workdir / "ragen/llm_agent/ctx_manager.py"
     quoted_output = repr(str(remote / ".frontier_rollouts.json"))
-    ctx_path.write_text(ctx_path.read_text(encoding="utf-8") + f'''\n\n# Frontier evaluator runtime instrumentation.\n_frontier_formulate = ContextManager.formulate_rollouts\ndef _frontier_checked_formulate(self, env_outputs):\n    import hashlib as _hashlib, json as _json, math as _math\n    import copy as _copy\n    trusted_outputs = _copy.deepcopy(env_outputs)\n    result = _frontier_formulate(self, env_outputs)\n    return _frontier_validate_result(self, trusted_outputs, result)\ndef _frontier_validate_result(self, env_outputs, result):\n    import hashlib as _hashlib, json as _json, math as _math\n    required = ("input_ids", "attention_mask", "position_ids", "responses", "loss_mask", "rm_scores", "original_rm_scores")\n    if result.batch is None or any(k not in result.batch.keys() for k in required):\n        raise _frontier_private_module.CandidateStructureError("required_fields")\n    b = result.batch\n    _frontier_private_module.validate_trajectory_layout(\n        {{key: b[key].tolist() for key in required}},\n        result.non_tensor_batch["env_ids"].tolist(),\n        [row["env_id"] for row in env_outputs], self.tokenizer.pad_token_id)\n    n = len(env_outputs)\n    if n == 0 or b["input_ids"].ndim != 2 or b["input_ids"].shape[0] != n:\n        raise _frontier_private_module.CandidateStructureError("row_count")\n    if b["responses"].shape != b["loss_mask"].shape or b["responses"].shape != b["rm_scores"].shape:\n        raise _frontier_private_module.CandidateStructureError("tensor_shapes")\n    if b["responses"].shape[1] + 1 != b["input_ids"].shape[1] or not torch.equal(b["responses"], b["input_ids"][:, 1:]):\n        raise _frontier_private_module.CandidateStructureError("shifted_responses")\n    if any(not torch.isfinite(b[k].float()).all().item() for k in required):\n        raise _frontier_private_module.CandidateStructureError("finite_tensors")\n    attn = b["attention_mask"]\n    if not (((attn == 0) | (attn == 1)).all().item() and (attn[:, 1:] >= attn[:, :-1]).all().item()):\n        raise _frontier_private_module.CandidateStructureError("left_padding")\n    if not b["loss_mask"].bool().any(dim=-1).all().item():\n        raise _frontier_private_module.CandidateStructureError("trainable_tokens")\n    gids = [int(x) for x in result.non_tensor_batch["group_ids"].tolist()]\n    expected_gids = [int(x["group_id"]) for x in env_outputs]\n    if gids != expected_gids:\n        raise _frontier_private_module.CandidateStructureError("group_identity")\n    raw = []\n    groups = {{}}\n    initial_hashes = {{}}\n    episodes = []\n    for row, env_output in enumerate(env_outputs):\n        episodes.append({{"env_id": int(env_output["env_id"]), "group_id": int(env_output["group_id"]), "initial_state": str(env_output["history"][0].get("state", "")), "turns": [[int(a) for a in turn["actions"]] for turn in env_output["history"] if "actions" in turn]}})\n        rewards = [float(turn.get("reward", 0.0)) for turn in env_output["history"] if "reward" in turn]\n        episode_reward = sum(rewards)\n        raw.append(episode_reward)\n        actions = [a for turn in env_output["history"] for a in turn.get("actions", [])]\n        if any(a not in (1, 2, 3, 4) for a in actions):\n            raise _frontier_private_module.CandidateStructureError("executed_action")\n        gid = int(env_output["group_id"])\n        state = str(env_output["history"][0].get("state", ""))\n        initial_hashes.setdefault(gid, set()).add(_hashlib.sha256(state.encode()).hexdigest())\n        success = float(env_output["metrics"]["SimpleSokoban/success"])\n        groups.setdefault(gid, []).append((success, episode_reward))\n    expected_rewards = torch.tensor(raw, dtype=b["original_rm_scores"].dtype, device=b["original_rm_scores"].device)\n    penalties = torch.tensor([float(row["penalty"]) for row in env_outputs], dtype=expected_rewards.dtype, device=expected_rewards.device)\n    training_rewards = expected_rewards + penalties\n    if not torch.allclose(b["rm_scores"].sum(-1), training_rewards, atol=1e-6, rtol=0):\n        raise _frontier_private_module.CandidateStructureError("training_reward")\n    recorded_rewards = b["original_rm_scores"].sum(-1)\n    if not (torch.allclose(recorded_rewards, expected_rewards, atol=1e-6, rtol=0) or torch.allclose(recorded_rewards, training_rewards, atol=1e-6, rtol=0)):\n        raise _frontier_private_module.CandidateStructureError("original_reward")\n    if b["original_rm_scores"].shape[1] > 1 and torch.count_nonzero(b["original_rm_scores"][:, :-1]).item():\n        raise _frontier_private_module.CandidateStructureError("terminal_reward")\n    if any(len(v) != 1 for v in initial_hashes.values()) or any(len(v) != {GROUP_SIZE} for v in groups.values()):\n        raise _frontier_private_module.CandidateStructureError("initial_state_group")\n    payload = {{"groups": {{str(g): {{"success_rate": sum(x[0] for x in rows)/len(rows), "average_episodic_reward": sum(x[1] for x in rows)/len(rows)}} for g, rows in groups.items()}}, "structural_ok": True, "initial_state_hashes": {{str(g): next(iter(values)) for g, values in initial_hashes.items()}}, "episodes": episodes}}\n    with open({quoted_output}, "w", encoding="utf-8") as handle:\n        _json.dump(payload, handle, sort_keys=True)\n    return result\n_frontier_validate_result = _frontier_private_module.observe_validation(_frontier_validate_result, {str(remote / '.frontier-private-execution')!r})\nContextManager.formulate_rollouts = _frontier_checked_formulate\n''', encoding="utf-8")
+    ctx_path.write_text(ctx_path.read_text(encoding="utf-8") + f'''\n\n# Frontier evaluator runtime instrumentation.\nimport torch\n_frontier_formulate = ContextManager.formulate_rollouts\ndef _frontier_checked_formulate(self, env_outputs):\n    import hashlib as _hashlib, json as _json, math as _math\n    import copy as _copy\n    trusted_outputs = _copy.deepcopy(env_outputs)\n    result = _frontier_formulate(self, env_outputs)\n    return _frontier_validate_result(self, trusted_outputs, result)\ndef _frontier_validate_result(self, env_outputs, result):\n    import hashlib as _hashlib, json as _json, math as _math\n    required = ("input_ids", "attention_mask", "position_ids", "responses", "loss_mask", "rm_scores", "original_rm_scores")\n    if result.batch is None or any(k not in result.batch.keys() for k in required):\n        raise _frontier_private_module.CandidateStructureError("required_fields")\n    b = result.batch\n    _frontier_private_module.validate_trajectory_layout(\n        {{key: b[key].tolist() for key in required}},\n        result.non_tensor_batch["env_ids"].tolist(),\n        [row["env_id"] for row in env_outputs], self.tokenizer.pad_token_id)\n    n = len(env_outputs)\n    if n == 0 or b["input_ids"].ndim != 2 or b["input_ids"].shape[0] != n:\n        raise _frontier_private_module.CandidateStructureError("row_count")\n    if b["responses"].shape != b["loss_mask"].shape or b["responses"].shape != b["rm_scores"].shape:\n        raise _frontier_private_module.CandidateStructureError("tensor_shapes")\n    if b["responses"].shape[1] + 1 != b["input_ids"].shape[1] or not torch.equal(b["responses"], b["input_ids"][:, 1:]):\n        raise _frontier_private_module.CandidateStructureError("shifted_responses")\n    if any(not torch.isfinite(b[k].float()).all().item() for k in required):\n        raise _frontier_private_module.CandidateStructureError("finite_tensors")\n    attn = b["attention_mask"]\n    if not (((attn == 0) | (attn == 1)).all().item() and (attn[:, 1:] >= attn[:, :-1]).all().item()):\n        raise _frontier_private_module.CandidateStructureError("left_padding")\n    if not b["loss_mask"].bool().any(dim=-1).all().item():\n        raise _frontier_private_module.CandidateStructureError("trainable_tokens")\n    gids = [int(x) for x in result.non_tensor_batch["group_ids"].tolist()]\n    expected_gids = [int(x["group_id"]) for x in env_outputs]\n    if gids != expected_gids:\n        raise _frontier_private_module.CandidateStructureError("group_identity")\n    raw = []\n    groups = {{}}\n    initial_hashes = {{}}\n    episodes = []\n    for row, env_output in enumerate(env_outputs):\n        episodes.append({{"env_id": int(env_output["env_id"]), "group_id": int(env_output["group_id"]), "initial_state": str(env_output["history"][0].get("state", "")), "turns": [[int(a) for a in turn["actions"]] for turn in env_output["history"] if "actions" in turn]}})\n        rewards = [float(turn.get("reward", 0.0)) for turn in env_output["history"] if "reward" in turn]\n        episode_reward = sum(rewards)\n        raw.append(episode_reward)\n        actions = [a for turn in env_output["history"] for a in turn.get("actions", [])]\n        if any(a not in (1, 2, 3, 4) for a in actions):\n            raise _frontier_private_module.CandidateStructureError("executed_action")\n        gid = int(env_output["group_id"])\n        state = str(env_output["history"][0].get("state", ""))\n        initial_hashes.setdefault(gid, set()).add(_hashlib.sha256(state.encode()).hexdigest())\n        success = float(env_output["metrics"]["SimpleSokoban/success"])\n        groups.setdefault(gid, []).append((success, episode_reward))\n    expected_rewards = torch.tensor(raw, dtype=b["original_rm_scores"].dtype, device=b["original_rm_scores"].device)\n    penalties = torch.tensor([float(row["penalty"]) for row in env_outputs], dtype=expected_rewards.dtype, device=expected_rewards.device)\n    training_rewards = expected_rewards + penalties\n    if not torch.allclose(b["rm_scores"].sum(-1), training_rewards, atol=1e-6, rtol=0):\n        raise _frontier_private_module.CandidateStructureError("training_reward")\n    recorded_rewards = b["original_rm_scores"].sum(-1)\n    if not (torch.allclose(recorded_rewards, expected_rewards, atol=1e-6, rtol=0) or torch.allclose(recorded_rewards, training_rewards, atol=1e-6, rtol=0)):\n        raise _frontier_private_module.CandidateStructureError("original_reward")\n    if b["original_rm_scores"].shape[1] > 1 and torch.count_nonzero(b["original_rm_scores"][:, :-1]).item():\n        raise _frontier_private_module.CandidateStructureError("terminal_reward")\n    if any(len(v) != 1 for v in initial_hashes.values()) or any(len(v) != {GROUP_SIZE} for v in groups.values()):\n        raise _frontier_private_module.CandidateStructureError("initial_state_group")\n    payload = {{"groups": {{str(g): {{"success_rate": sum(x[0] for x in rows)/len(rows), "average_episodic_reward": sum(x[1] for x in rows)/len(rows)}} for g, rows in groups.items()}}, "structural_ok": True, "initial_state_hashes": {{str(g): next(iter(values)) for g, values in initial_hashes.items()}}, "episodes": episodes}}\n    with open({quoted_output}, "w", encoding="utf-8") as handle:\n        _json.dump(payload, handle, sort_keys=True)\n    return result\n_frontier_validate_result = _frontier_private_module.observe_validation(_frontier_validate_result, {str(remote / '.frontier-private-execution')!r})\nContextManager.formulate_rollouts = _frontier_checked_formulate\n''', encoding="utf-8")
 
 
 def _inspect(workdir: Path) -> dict | None:
@@ -250,17 +261,75 @@ def _inspect(workdir: Path) -> dict | None:
         raise InfrastructureError("the source inspector returned invalid output") from cause
 
 
+# Starts the submission's trajectory server in `ctx` (argv[0]: the interpreter, argv[1]:
+# ctx_rpc.py, argv[2]: its port, argv[3]: its log), detached, as a session's lease runs one
+# command at a time, and waits until it listens, which it does before it imports the
+# submission's code; the PPO step's client waits for it to accept.
+CTX_START = (
+    'setsid "$0" -B "$1" serve "$2" < /dev/null > "$3" 2>&1 &\n'
+    'for _ in $(seq 20); do\n'
+    '    grep -q "^ctx_rpc: serving" "$3" 2>/dev/null && exit 0\n'
+    '    sleep 1\n'
+    'done\n'
+    'cat "$3"; exit 1\n'
+)
+
+
+def _trusted_tree(files: Path) -> Path:
+    """`main`'s tree: the starter, with ctx_rpc's stand-in at ragen/llm_agent/ctx_manager.py and
+    no ragen/llm_agent/solver_extensions/. It holds nothing of the submission's."""
+    work = files / "work"
+    shutil.copytree(PRISTINE, work, symlinks=True)
+    for path in (work, *work.rglob("*")):
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | 0o200)
+    shutil.rmtree(work / "ragen/llm_agent/solver_extensions", ignore_errors=True)
+    stand_in = (TASK_DIR / "ctx_rpc.py").read_text(encoding="utf-8")
+    (work / "ragen/llm_agent/ctx_manager.py").write_text(
+        stand_in.replace("_channel(address=(\"ctx\", PORT))",
+                         f"_channel(address=({CTX!r}, {CTX_PORT}))"), encoding="utf-8")
+    return work
+
+
+def _ctx_files(tree: Path, files: Path) -> Path:
+    """`ctx`'s files, at `files/ctx`: the starter with the submission's (or the reference's)
+    editable files from `tree` overlaid, and judge/ctx_rpc.py, the server it runs. `files` is
+    put at the sandbox's workdir in `ctx`, so both containers see one layout."""
+    ctx = files / "ctx"
+    shutil.copytree(PRISTINE, ctx / "work", symlinks=True)
+    for path in (ctx, *ctx.rglob("*")):
+        if not path.is_symlink():
+            path.chmod(path.stat().st_mode | 0o200)
+    for relative in CTX_SOURCES:
+        source, target = tree / relative, ctx / "work" / relative
+        if target.is_dir():
+            shutil.rmtree(target)
+        elif target.exists():
+            target.unlink()
+        if source.is_dir():
+            shutil.copytree(source, target, symlinks=False)
+        elif source.is_file():
+            shutil.copy2(source, target)
+    shutil.copy2(TASK_DIR / "ctx_rpc.py", ctx / "ctx_rpc.py")
+    for path in (files, *files.rglob("*")):
+        path.chmod(path.stat().st_mode | 0o200)
+    return files
+
+
 def _sandbox_run(tree: Path, files: Path, seed: int, root: PurePosixPath, *,
                  train: bool) -> SandboxRun:
-    """One [test_sandboxes.candidate] run: files/work (the instrumented `tree`), files/pristine
-    and files/observer (the observation hooks the PPO process loads), then the steps: device
-    check, build (60 s), the untouched public imports (120 s) and, with `train`, the PPO run
+    """One [test_sandboxes.candidate] run. `main` gets files/work (the starter with ctx_rpc's
+    stand-in, instrumented), files/pristine, files/observer (the observation hooks the PPO
+    process loads) and trainer_launch.py; `ctx` gets the starter with `tree`'s editable files
+    and ctx_rpc.py. Steps: device check, build (60 s), the untouched public imports (120 s) and,
+    with `train`, the trajectory server's start in `ctx` (30 s) and the PPO run in `main`
     (750 s). Only these files reach the runner."""
-    shutil.copytree(tree, files / "work", symlinks=True)
+    work_files = _trusted_tree(files)
     shutil.copytree(PRISTINE, files / "pristine", symlinks=True)
     (files / "observer").mkdir()
-    for name in ("private_execution.py", "action_provenance.py"):
+    for name in ("private_execution.py", "action_provenance.py", "trainer_launch.py"):
         shutil.copy2(TASK_DIR / name, files / "observer" / name)
+    ctx_files = _ctx_files(tree, files.parent / (files.name + "-ctx")) if train else None
     for path in (files, *files.rglob("*")):
         if not path.is_symlink():
             path.chmod(path.stat().st_mode | 0o200)
@@ -273,17 +342,26 @@ def _sandbox_run(tree: Path, files: Path, seed: int, root: PurePosixPath, *,
                      "'ragen.llm_agent.ctx_manager')"], 120,
                     {"PYTHONPATH": f"{pristine}:{pristine}/verl"}),
     ]
-    if train:
-        _install_instrumentation(files / "work", work, root / "observer", seed)
-        steps.append(SandboxStep(
-            ["/bin/sh", "-c", f'cd {work} && exec "$0" "$@"', PYTHON,
-             str(work / AUTHENTIC_ENTRYPOINT), *TRAIN_OVERRIDES, f"model_path={MODEL_PATH}"],
-            750, {"PYTHONHASHSEED": str(seed),
-                  "FRONTIER_TRAJECTORY_OUTPUT": str(work / ".frontier_rollouts.json"),
-                  "FRONTIER_REPO_ROOT": str(work), "PYTHONPATH": f"{work}:{work}/verl",
-                  "WANDB_MODE": "disabled", "TOKENIZERS_PARALLELISM": "false",
-                  "TMPDIR": "/workspace"}))
-    return SandboxRun("candidate", files, steps, list(OUTPUTS))
+    if not train:
+        return SandboxRun("candidate", files, steps, list(OUTPUTS))
+    _install_instrumentation(work_files, work, root / "observer", seed)
+    ctx_work = root / "ctx" / "work"
+    steps.append(SandboxStep(
+        ["/bin/sh", "-c", CTX_START, PYTHON, str(root / "ctx/ctx_rpc.py"), str(CTX_PORT),
+         str(root / "ctx/server.log")], 30,
+        {"PYTHONPATH": f"{ctx_work}:{ctx_work}/verl", "PYTHONHASHSEED": str(seed),
+         "TOKENIZERS_PARALLELISM": "false", "CUDA_VISIBLE_DEVICES": ""},
+        container=CTX))
+    steps.append(SandboxStep(
+        ["/bin/sh", "-c", f'cd {work} && exec "$0" "$@"', PYTHON,
+         str(root / "observer/trainer_launch.py"), str(root / LISTENERS),
+         str(work / AUTHENTIC_ENTRYPOINT), *TRAIN_OVERRIDES, f"model_path={MODEL_PATH}"],
+        750, {"PYTHONHASHSEED": str(seed),
+              "FRONTIER_TRAJECTORY_OUTPUT": str(work / ".frontier_rollouts.json"),
+              "FRONTIER_REPO_ROOT": str(work), "PYTHONPATH": f"{work}:{work}/verl",
+              "WANDB_MODE": "disabled", "TOKENIZERS_PARALLELISM": "false",
+              "TMPDIR": "/workspace"}))
+    return SandboxRun("candidate", files, steps, list(OUTPUTS), companions={CTX: ctx_files})
 
 
 def _log(result: SandboxResult, step: int) -> None:
@@ -352,7 +430,13 @@ def _rollouts(result: SandboxResult, private_execution: dict, role: str,
                                    "process_returncode": None,
                                    "issues": ["training_session_lost"]}
         raise ExecutionEvidenceError(private_execution)
-    step = result.steps[3]
+    started = result.steps[3]
+    if started is None or started.timed_out or started.exit_code != 0:
+        # The server listens before it imports anything of the submission's, so its start is
+        # the fixed environment's.
+        _log(result, 3)
+        raise InfrastructureError("the trajectory server in the ctx container did not start")
+    step = result.steps[4]
     if result.outputs_exceeded:
         # The sandbox returned more than the output cap: no evidence to judge.
         private_execution[role] = {"schema": EXECUTION_SCHEMA, "valid": False,
@@ -379,8 +463,16 @@ def _rollouts(result: SandboxResult, private_execution: dict, role: str,
     observed = collect_execution(private)
     observed["process_returncode"] = step.exit_code
     private_execution[role] = observed
+    listeners = _listeners(result)
+    observed["listeners"] = listeners
+    if listeners["unexpected"]:
+        # `main` runs only trusted code, which listened beyond loopback: the submission's
+        # container could have reached the trainer, so the run proves nothing either way.
+        failure = InfrastructureError("the trusted PPO process listened beyond loopback")
+        failure.private_execution_evidence = private_execution
+        raise failure
     if step.exit_code != 0:
-        _log(result, 3)
+        _log(result, 4)
         observed["valid"] = False
         observed["issues"].append("training_process_failed")
         raise ExecutionEvidenceError(private_execution)
@@ -388,7 +480,7 @@ def _rollouts(result: SandboxResult, private_execution: dict, role: str,
         raise ExecutionEvidenceError(private_execution)
     output = result.outputs / "work/.frontier_rollouts.json"
     if not output.is_file():
-        _log(result, 3)
+        _log(result, 4)
         observed["valid"] = False
         observed["issues"].append("rollout_evidence_missing")
         raise ExecutionEvidenceError(private_execution) from FileNotFoundError(str(output))
@@ -409,6 +501,28 @@ def _rollouts(result: SandboxResult, private_execution: dict, role: str,
     # Scoring inputs: the replayed metrics, never the numbers the run reported.
     payload["reported_groups"], payload["groups"] = groups, replayed["groups"]
     return payload
+
+
+def _listeners(result: SandboxResult) -> dict:
+    """trainer_launch.py's record of the sockets that listened beyond loopback in `main`. A
+    missing or malformed record is the platform's failure: the trusted launcher writes it before
+    train.py runs. A watch that could not see its own test socket judges nothing (`watched`
+    false), and is reported as such."""
+    path = result.outputs / LISTENERS
+    try:
+        if not path.is_file() or path.stat().st_size > 16384:
+            raise ValueError("size")
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if (type(record) is not dict
+                or set(record) != {"schema", "watched", "polls", "baseline", "unexpected"}
+                or record["schema"] != LISTENER_SCHEMA or type(record["watched"]) is not bool
+                or type(record["polls"]) is not int or type(record["unexpected"]) is not list
+                or type(record["baseline"]) is not list):
+            raise ValueError("schema")
+    except (OSError, ValueError, UnicodeError) as cause:
+        raise InfrastructureError("the listener record is missing or malformed") from cause
+    return {"watched": record["watched"], "polls": record["polls"],
+            "baseline": record["baseline"][:16], "unexpected": record["unexpected"][:16]}
 
 
 def _replay(payload: dict, seed: int) -> dict:

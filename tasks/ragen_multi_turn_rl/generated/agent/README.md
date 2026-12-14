@@ -14,6 +14,9 @@ a git repository:
 The editable files are `ragen/llm_agent/ctx_manager.py` and new or changed files below
 `ragen/llm_agent/solver_extensions/`, at most 20 changed files. Nothing outside `/workspace` is
 writable.
+The judge runs these files in a separate CPU-only container behind a fixed interface;
+sampling parameters, decoding constraints and the inference engine are fixed (see "What you
+may change" in the statement).
 
 On a GPU runner (see "Using a GPU" below), build the tree and run the retained one-step PPO
 entrypoint with the task's scripts:

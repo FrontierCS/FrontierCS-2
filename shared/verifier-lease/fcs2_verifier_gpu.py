@@ -5,7 +5,8 @@ role, which it drives through `sandboxctl call <session>.<op>`. A
 task's judge imports it as the source's (`from fcs2_verifier_gpu import run_sandboxes, ...`), so
 its code is the source's.
 
-    run_sandboxes([SandboxRun(sandbox, files, steps, outputs=(), max_output_bytes=None)], *, into)
+    run_sandboxes([SandboxRun(sandbox, files, steps, outputs=(), max_output_bytes=None,
+                              companions=None)], *, into)
         -> [SandboxResult(steps, outputs, outputs_exceeded, logs, unreadable_outputs)]
 
 Each run is a lease of the judge's session named as the sandbox (`fcs_task`'s
@@ -15,7 +16,10 @@ leased at once, at most the session's `instances` of one sandbox, which is the s
 which is the sandbox's `lease_seconds` for the judge's mode. Then, as in the source:
 
 - `files` (a local directory) is put as the sandbox's `workdir` (verifier.json's `sandboxes`);
-  nothing else reaches the machine.
+  nothing else reaches the machine. Where the session's runner has companions (Pumpkin's
+  containers beside its `main`), `companions` maps a companion's name to a local directory that
+  is put at the same `workdir` in that container, and a step with a `container` runs there; by
+  default a run has neither, and every step runs in `main`.
 - The steps run there in order, each `SandboxStep(argv, seconds, env)` under `timeout` with the
   image's environment plus `env`, `TMPDIR` below `/workspace` and
   FRONTIER_VERIFIER_LOCAL_DEADLINE, the machine's `time.monotonic()` at the step's limit. The
@@ -133,24 +137,28 @@ class _SandboxCancelled(VerifierGpuError):
 class SandboxStep(NamedTuple):
     """One command of a run: argv (argv[0] absolute), its wall limit in seconds and extra
     environment variables. The last step of a run may set seconds=None: its limit is the rest of
-    the lease (less the per-step grace and the collect reserve), fixed when it starts."""
+    the lease (less the per-step grace and the collect reserve), fixed when it starts. `container`
+    names a companion of the session's runner to run in; None, the runner's own (`main`)."""
 
     argv: list[str] | tuple[str, ...]
     seconds: int | None
     env: dict[str, str] | None = None
+    container: str | None = None
 
 
 class SandboxRun(NamedTuple):
     """One machine of a declared command sandbox: `files` (a local directory) becomes the
     sandbox's workdir, `steps` run there in order, `outputs` (paths relative to the workdir,
-    files or directories) come back. `max_output_bytes` defaults to (and may not exceed) the
-    grant's `transfer_bytes`."""
+    files or directories) come back from `main`. `max_output_bytes` defaults to (and may not
+    exceed) the grant's `transfer_bytes`. `companions` maps the name of a companion of the
+    session's runner to a local directory put at the workdir in that container."""
 
     sandbox: str
     files: Path | str
     steps: list[SandboxStep] | tuple[SandboxStep, ...]
     outputs: list[str] | tuple[str, ...] = ()
     max_output_bytes: int | None = None
+    companions: dict[str, Path | str] | None = None
 
 
 class StepResult(NamedTuple):
@@ -245,10 +253,17 @@ def _sandbox_requests(runs, sandboxes: dict, grants: dict) -> list[SandboxRun]:
         grant = grants[run.sandbox]
         counts[run.sandbox] = counts.get(run.sandbox, 0) + 1
         _check_files(Path(run.files))
+        held = list(grant.get("companions") or [])
+        companions = run.companions or {}
+        if not isinstance(companions, dict) or any(name not in held for name in companions):
+            raise VerifierGpuError(f"a {run.sandbox!r} run's companions must be among its "
+                                   f"runner's: {held}")
+        for files in companions.values():
+            _check_files(Path(files))
         steps = list(run.steps) if isinstance(run.steps, (list, tuple)) else []
         if not 1 <= len(steps) <= MAX_SANDBOX_STEPS:
             raise VerifierGpuError(f"a sandbox run needs 1..={MAX_SANDBOX_STEPS} steps")
-        budget = SANDBOX_UPLOAD_SECONDS + SANDBOX_COLLECT_SECONDS
+        budget = SANDBOX_UPLOAD_SECONDS * (1 + len(companions)) + SANDBOX_COLLECT_SECONDS
         for number, step in enumerate(steps):
             if not isinstance(step, SandboxStep):
                 raise VerifierGpuError("a sandbox step is not a SandboxStep")
@@ -265,6 +280,9 @@ def _sandbox_requests(runs, sandboxes: dict, grants: dict) -> list[SandboxRun]:
                                            "grant (seconds=None)")
             elif type(step.seconds) is not int or step.seconds < 1:
                 raise VerifierGpuError("a sandbox step's seconds must be a positive integer")
+            if step.container is not None and step.container not in held:
+                raise VerifierGpuError(f"a sandbox step runs in {step.container!r}, which is not "
+                                       f"a companion of its runner: {held}")
             env = step.env or {}
             if (not isinstance(env, dict)
                     or not all(isinstance(k, str) and ENV_NAME.fullmatch(k) and isinstance(v, str)
@@ -336,11 +354,13 @@ class _Lease:
                 reply["state"] != "ready" or (ours and last.get("end") is not None))
         return self.wait(done)
 
-    def run(self, argv: list[str], timeout: int) -> dict:
-        return self.start("run", "--timeout", timeout, "--", *argv)
+    def run(self, argv: list[str], timeout: int, container: str | None = None) -> dict:
+        where = ("--container", container) if container is not None else ()
+        return self.start("run", *where, "--timeout", timeout, "--", *argv)
 
-    def transfer(self, op: str, source: str, to: str) -> dict:
-        reply = self.start(op, source, to)
+    def transfer(self, op: str, source: str, to: str, container: str | None = None) -> dict:
+        where = ("--container", container) if container is not None else ()
+        reply = self.start(op, source, to, *where)
         last = (reply or {}).get("last") or {}
         if reply is None or reply["state"] != "ready" or last.get("kind") != "transfer":
             raise VerifierGpuError(f"the sandbox machine ended during a {op}")
@@ -371,7 +391,7 @@ def _step_result(index: int, step: SandboxStep, lease: _Lease, workdir: str,
     variables = [f"{key}={value}" for key, value in sorted((step.env or {}).items())]
     argv = ["/bin/sh", "-c", STEP_SCRIPT, "frontier-sandbox-step", str(limit), workdir,
             SANDBOX_TMP, *variables, *step.argv]
-    reply = lease.run(argv, limit + STEP_KILL_AFTER_SECONDS + 10)
+    reply = lease.run(argv, limit + STEP_KILL_AFTER_SECONDS + 10, step.container)
     elapsed = time.monotonic() - start
     last = (reply or {}).get("last") or {}
     end = last.get("end") if last.get("kind") == "command" else None
@@ -439,6 +459,11 @@ def _sandbox_run(index: int, request: SandboxRun, workdir: str, capture: int, en
         moved = lease.transfer("put", str(Path(request.files).resolve()), workdir)
         if "failed" in moved:
             raise VerifierGpuError(f"the sandbox upload failed: {moved['failed'][:512]}")
+        for name, files in (request.companions or {}).items():
+            moved = lease.transfer("put", str(Path(files).resolve()), workdir, name)
+            if "failed" in moved:
+                raise VerifierGpuError(f"the upload to companion {name!r} failed: "
+                                       f"{moved['failed'][:512]}")
         steps: list[StepResult | None] = [None] * len(request.steps)
         logs: list[bytes | None] = [None] * len(request.steps)
         for number, step in enumerate(request.steps):

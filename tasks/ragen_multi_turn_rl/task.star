@@ -2,6 +2,17 @@
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
 
+# The candidate machine's companion container `ctx`, which runs the submission's trajectory
+# construction (and the reference's) behind judge/ctx_rpc.py: the PPO process in the machine's
+# own container imports none of it, so the inference engine, its sampling and the run's
+# configuration stay the starter's. It has no GPU (Modal's companions have none).
+CTX = {
+    "name": "ctx",
+    "image": image("ctx/Dockerfile", context = ".", contexts = {"runtime": image("runtime/Dockerfile", context = ".", mount = {"fetch": "//fetch"})}),
+    "user": {"uid": 1000, "gid": 1000},
+    "cwd": "/workspace",
+}
+
 fcs_task(
     agent = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
     agent_lease = {
@@ -18,8 +29,9 @@ fcs_task(
             "trusted": False,
             "machine": GPU_RUNNER | {"gpu": A100_80},
             "instances": 2,
-            "instance_seconds": {"train": 1500, "eval": 1500},
+            "instance_seconds": {"train": 1800, "eval": 1800},
             "transfer_bytes": 8 * MiB,
+            "pod": {"train": {"companions": [CTX]}, "eval": {"companions": [CTX]}},
         },
     },
     train_calls = 3,

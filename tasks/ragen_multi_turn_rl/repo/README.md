@@ -26,6 +26,18 @@ below must keep their signatures in `ctx_manager.py`; removing or renaming one i
 `out_of_scope`. Internal data structures are unrestricted and public methods may delegate to the
 helper modules.
 
+Sampling parameters, decoding constraints (logits processors, guided decoding, stop rules) and
+the inference engine are fixed: they are the retained `train.py` configuration. The judge runs
+your `ctx_manager.py` and `solver_extensions/` in a separate CPU-only container. The PPO process
+(`train.py`, veRL, vLLM) never imports them; it uses a stand-in `ContextManager` that forwards
+the constructor, `get_lm_inputs`, `get_env_inputs` and `formulate_rollouts` to your class. So
+nothing your code imports, registers or patches reaches the trainer, the engine or their
+configuration. The constructor gets the resolved config (an OmegaConf `DictConfig` in struct
+mode), the model's tokenizer and `mode`; `processor` is not passed. Arguments and return values
+cross as plain data: `None`, bools, numbers, strings, and lists, tuples and dicts of them; NumPy
+arrays (numeric, or object arrays of those values); numeric torch tensors; and veRL `DataProto`s
+built of them. A return value of any other type ends the PPO run.
+
 ## Interface
 
 In `ctx_manager.py`:

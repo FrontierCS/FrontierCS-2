@@ -38,9 +38,13 @@ RUN /opt/frontier/runtime-python /opt/frontier/install_frontier_pth.py /opt/fron
 ENV HOME=/frontier PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# The judge, as the source has it.
+# The judge, as the source has it, less its maintenance tests (`test_ctx_rpc.py`), which the
+# evaluator never reads: both judges' images copy the judge from this stage or one built on it,
+# so the tests are in none of either image's layers.
 FROM common AS judge-eval
 COPY judge /judge
+RUN rm --recursive --force /judge/test_ctx_rpc.py
+RUN test ! -e /judge/test_ctx_rpc.py
 
 # The final suite's seed and group selection are for the final evaluation alone, two lines of the
 # evaluator. The train judge's image copies the judge from this stage, in which each is made the
