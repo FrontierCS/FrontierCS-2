@@ -25,7 +25,7 @@ executed; the task is CPU-only.
 Everything else is fixed. In `rewrites.rs`, `systolic_array` and `systolic_array_with_blocking`
 stay byte-identical and defined once, and `constrain_access` verbatim (else `out_of_scope`).
 No code may delete e-nodes: `Analysis::modify`, or anything else, must not remove a node from an
-e-class (see Correctness).
+e-class. Only the fixed mappings may add accelerator or opaque-call nodes (see Correctness).
 Rejected as `content_policy`:
 - in `rewrites.rs` outside those two functions, comments included: `SystolicArray` and any word
   starting with it, `RelayOperatorCall`, `AcceleratorCall`;
@@ -131,9 +131,10 @@ over 180 s; an analysis crash elsewhere; a measurement crash or one over 60 s; a
 non-positive time; a process over 3072 MiB of memory, 64 MiB per file or 2097152 bytes of
 stdout; the evaluation timeout. A measurement crashes if a generic rule adds an accelerator or
 opaque-call node (`SystolicArray…`, `AcceleratorCall`, `RelayOperatorCall`) not already present,
-the original leaves the root e-class, or an e-node disappears from its e-class: one of the
-original's, one a fixed mapping added, or one present at the start of a Runner iteration. A
-witness that fails verification only sets `D = 0` for that workload (see Scoring).
+the e-graph holds one that no fixed mapping added, the original leaves the root e-class, or any
+e-node ever added leaves its e-class. The e-graph is checked once built, at the start of every
+Runner iteration and at the end. A witness that fails verification only sets `D = 0` for that
+workload (see Scoring).
 
 ## Workload
 

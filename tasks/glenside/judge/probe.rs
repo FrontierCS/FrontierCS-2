@@ -1,10 +1,11 @@
-use egg::{Applier, CostFunction, EGraph, Extractor, Id, Language as EggLanguage, PatternAst, RecExpr, Rewrite, Runner, SearchMatches, Subst, Symbol};
+use egg::{Analysis, Applier, CostFunction, EGraph, Extractor, Id, Language as EggLanguage, PatternAst, RecExpr, Rewrite, Runner, SearchMatches, Subst, Symbol};
 use glenside::language::from_relay::{access_transpose, conv2d};
 use glenside::language::interpreter::{interpret, Value};
 use glenside::language::{ComputeType, Language, MyAnalysis, MyAnalysisData};
 use ndarray::{ArrayD, Dimension, IxDyn};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write;
 use std::io::{self, Read};
 use std::time::{Duration, Instant};
 use std::sync::{Arc, Mutex};
@@ -176,7 +177,8 @@ fn generic_rules() -> Vec<Rewrite<Language, MyAnalysis>> {
 }
 
 /// E-nodes that must stay in the e-graph until the end of a search: the original's, those each
-/// fixed mapping adds, and every node present when rules search (the start of an iteration).
+/// fixed mapping adds, every node present when rules search (the start of an iteration) and every
+/// node ever added, which egg's memo records.
 #[derive(Default)]
 struct Kept {
     required: Vec<(Language, Id)>,
@@ -184,15 +186,103 @@ struct Kept {
 }
 
 impl Kept {
-    /// Asserts that each kept e-node is still in its e-class, then keeps the classes as they are
-    /// now. Called on a rebuilt e-graph, whose class nodes are canonical and sorted.
-    fn check(&mut self, graph: &EGraph<Language, MyAnalysis>) {
+    /// Asserts that each kept e-node is still in its e-class and that every accelerator or
+    /// opaque-call node is one a fixed mapping added, then keeps the classes as they are now.
+    /// Called on a rebuilt e-graph, whose class nodes are canonical and sorted.
+    fn check<N: Analysis<Language>>(&mut self, graph: &EGraph<Language, N>) {
+        let canonical = |node: &Language| node.clone().map_children(|child| graph.find(child));
         let seen = self.seen.iter().flat_map(|(class, nodes)| nodes.iter().map(move |node| (node, *class)));
         assert!(self.required.iter().map(|(node, class)| (node, *class)).chain(seen).all(|(node, class)| {
-            graph[class].nodes.binary_search(&node.clone().map_children(|child| graph.find(child))).is_ok()
-        }));
+            graph[class].nodes.binary_search(&canonical(node)).is_ok()
+        }), "an e-node was deleted");
+        let present: HashSet<(String, Id)> = graph.classes()
+            .flat_map(|class| class.nodes.iter().map(move |node| (node_text(graph, &format!("{:?}", node)), class.id)))
+            .collect();
+        assert!(memo(graph).iter().all(|(text, class)| present.contains(&(node_text(graph, text), graph.find(*class)))),
+            "an e-node was deleted");
+        let mapped: HashSet<Language> = self.required.iter().map(|(node, _)| canonical(node)).filter(accelerator).collect();
+        assert!(graph.classes().flat_map(|class| class.nodes.iter()).filter(|node| accelerator(node)).all(|node| mapped.contains(node)),
+            "an accelerator node that no fixed mapping added");
         self.seen = graph.classes().map(|class| (class.id, class.nodes.clone())).collect();
     }
+}
+
+/// The variants of `Language` that hold a value rather than children.
+const LEAVES: [&str; 10] = ["Num", "DataType", "NotNanFloat64", "RelayOperator", "RelayActivationLayout",
+    "RelayKernelLayout", "PadType", "ComputeType", "AcceleratorFunc", "Symbol"];
+
+/// An e-node's `Debug` text with each child replaced by its canonical class: the same text for an
+/// e-node and for its copy in egg's memo, whose children may since have been merged.
+fn node_text<N: Analysis<Language>>(graph: &EGraph<Language, N>, text: &str) -> String {
+    let (name, payload) = text.strip_suffix(')').and_then(|inner| inner.split_once('(')).unwrap();
+    if LEAVES.contains(&name) {
+        return text.to_owned();
+    }
+    let children = payload.strip_prefix('[').and_then(|list| list.strip_suffix(']')).unwrap_or(payload);
+    let children: Vec<Id> = children.split(", ").filter(|child| !child.is_empty())
+        .map(|child| graph.find(Id::from(child.parse::<usize>().unwrap()))).collect();
+    format!("{}({:?})", name, children)
+}
+
+/// egg's private memo, read from the e-graph's `Debug` text (`EGraph { memo: {node: class, ...},
+/// classes: ... }`) and stopped at its end: one entry for each e-node ever added, in its form at
+/// the time, which egg keeps even after the node leaves its e-class.
+#[derive(Default)]
+struct MemoReader {
+    prefix: String,
+    started: bool,
+    done: bool,
+    key: String,
+    value: String,
+    in_value: bool,
+    depth: usize,
+    quoted: bool,
+    escaped: bool,
+    entries: Vec<(String, Id)>,
+}
+
+impl Write for MemoReader {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        for c in text.chars() {
+            if !self.started {
+                self.prefix.push(c);
+                self.started = self.prefix.ends_with("memo: {");
+                continue;
+            }
+            if self.depth == 0 && !self.quoted && (c == ',' || c == '}') {
+                if !self.key.trim().is_empty() {
+                    let class = Id::from(self.value.trim().parse::<usize>().unwrap());
+                    self.entries.push((self.key.trim().to_owned(), class));
+                }
+                self.key.clear();
+                self.value.clear();
+                self.in_value = false;
+                if c == '}' {
+                    self.done = true;
+                    return Err(std::fmt::Error);
+                }
+                continue;
+            }
+            if self.depth == 0 && !self.quoted && c == ':' {
+                self.in_value = true;
+                continue;
+            }
+            if self.quoted {
+                if self.escaped { self.escaped = false } else if c == '\\' { self.escaped = true } else if c == '"' { self.quoted = false }
+            } else {
+                match c { '"' => self.quoted = true, '(' | '[' | '{' => self.depth += 1, ')' | ']' | '}' => self.depth -= 1, _ => {} }
+            }
+            if self.in_value { self.value.push(c) } else { self.key.push(c) }
+        }
+        Ok(())
+    }
+}
+
+fn memo<N: Analysis<Language>>(graph: &EGraph<Language, N>) -> Vec<(String, Id)> {
+    let mut reader = MemoReader::default();
+    let _ = write!(reader, "{:?}", graph);
+    assert!(reader.done);
+    reader.entries
 }
 
 /// The e-nodes a fixed mapping adds for one match, found by lookup once it has applied.
@@ -276,6 +366,7 @@ fn measure(workload: &Workload) -> Measurement {
                 .map(|(node, class)| (node.clone().map_children(|child| ids[usize::from(child)]), *class)).collect(),
             seen: Vec::new(),
         }));
+        kept.lock().unwrap().check(&graph);
         let mut rules = generic_rules();
         rules.extend(kept_mapping_rules(&kept));
         let hook_kept = kept.clone();
@@ -322,6 +413,74 @@ mod repetition_tests {
         assert_eq!(row.egraph_node_growth, 40);
         assert_eq!(row.witnesses.len(), 3);
         assert!(row.witnesses[1].is_none());
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::{Kept, Language};
+    use egg::{rewrite, Analysis, DidMerge, EGraph, Id, RecExpr, Runner};
+    use std::sync::{Arc, Mutex};
+
+    /// An analysis whose `modify`, on a class holding just a dot product, maps it onto a systolic
+    /// array (`accelerator`) or adds a node and deletes it again (`transient`).
+    #[derive(Default)]
+    struct Rogue { accelerator: bool, transient: bool }
+    impl Analysis<Language> for Rogue {
+        type Data = ();
+        fn make(_: &EGraph<Language, Self>, _: &Language) {}
+        fn merge(&mut self, _: &mut (), _: ()) -> DidMerge { DidMerge(false, false) }
+        fn modify(graph: &mut EGraph<Language, Self>, id: Id) {
+            let input = match graph[id].nodes.as_slice() { [Language::Compute([_, input])] => *input, _ => return };
+            if graph.analysis.accelerator {
+                let size = graph.add(Language::Num(1));
+                let mapped = graph.add(Language::SystolicArray([size, size, input, input]));
+                graph.union(id, mapped);
+            }
+            if graph.analysis.transient {
+                let temporary = graph.add(Language::AccessFlatten(input));
+                graph[temporary].nodes.clear();
+            }
+        }
+    }
+
+    /// Builds `expression` and searches with `rules`, checking as `measure` does: after the build,
+    /// at the start of each iteration and at the end.
+    fn search(analysis: Rogue, expression: &str, rules: &[egg::Rewrite<Language, Rogue>]) {
+        let mut graph = EGraph::new(analysis);
+        graph.add(Language::Symbol("b, c: )\"d".to_owned()));
+        graph.add_expr(&expression.parse::<RecExpr<Language>>().unwrap());
+        graph.rebuild();
+        let kept = Arc::new(Mutex::new(Kept::default()));
+        kept.lock().unwrap().check(&graph);
+        let hook_kept = kept.clone();
+        let runner = Runner::<_, _, ()>::new(Rogue::default()).with_egraph(graph).with_iter_limit(3)
+            .with_hook(move |runner| { hook_kept.lock().unwrap().check(&runner.egraph); Ok(()) })
+            .run(rules);
+        kept.lock().unwrap().check(&runner.egraph);
+    }
+
+    const DOT: &str = "(compute dot-product (access-cartesian-product (access (access-tensor a) 1) (access (access-tensor b) 1)))";
+
+    fn wrap() -> Vec<egg::Rewrite<Language, Rogue>> {
+        vec![rewrite!("wrap"; "(access (access-tensor ?t) 1)" => "(compute dot-product (access (access-tensor ?t) 1))")]
+    }
+
+    #[test]
+    fn a_well_behaved_analysis_passes() {
+        search(Rogue::default(), DOT, &wrap());
+    }
+
+    #[test]
+    #[should_panic(expected = "an accelerator node that no fixed mapping added")]
+    fn modify_may_not_create_an_accelerator_node_while_the_graph_is_built() {
+        search(Rogue { accelerator: true, transient: false }, DOT, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "an e-node was deleted")]
+    fn modify_may_not_delete_a_node_it_added_within_an_iteration() {
+        search(Rogue { accelerator: false, transient: true }, "(access (access-tensor a) 1)", &wrap());
     }
 }
 
