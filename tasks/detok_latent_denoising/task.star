@@ -35,7 +35,8 @@ fcs_task(
             "  quantization, unitless; mean over workloads."
         ),
         "development_mean_method_process_wall_seconds": (
-            "Candidate complete method-process wall time,\n" +
+            "Candidate method-process wall time (training, plus\n" +
+            "  decoding time beyond the reference's decoding),\n" +
             "  in seconds; mean over workloads."
         ),
     },

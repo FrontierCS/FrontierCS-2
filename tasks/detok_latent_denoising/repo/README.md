@@ -65,13 +65,16 @@ first workload) runs first. The trained model and EMA weights are then loaded st
 original parameter names and shapes: the reference's encoder code turns the held-out images into
 latent tokens (`DeTok.tokenize`, under bfloat16 autocast as in the retained evaluation), and your
 `DeTok.detokenize` turns those tokens alone into the scored images, in a process that receives no
-image. FID and Inception Score are unscored.
+image. Decoding time beyond the reference's decoding counts as method time: both decoding
+processes are timed in the same evaluation, and any excess of yours is added to your training
+time. FID and Inception Score are unscored.
 
 ## Scoring
 
 Per workload, with `dO`, `dE` your ordinary and EMA quantized-PNG PSNR minus the reference's (dB),
 `LO_r, LO_c` and `LE_r, LE_c` the reference's and your ordinary and EMA quantized-PNG LPIPS (v0.1,
-VGG16, mean over the validation images) and `T_r, T_c` the complete method-process wall times:
+VGG16, mean over the validation images) and `T_r, T_c` the method-process wall times (training
+time; yours plus any decoding time beyond the reference's):
 
 ```text
 g       = [dO / 1.25, dE / 1.25, log2(max(LO_r, 1e-6) / max(LO_c, 1e-6)) / 0.25,

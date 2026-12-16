@@ -12,9 +12,12 @@ failure raises. Every method process (warm-up, candidate, reference) runs in the
 sandbox (isolate.run: no judge files, no FRONTIER_* environment, the GPU, a private
 loopback for torch.distributed) and trains only, on a copy of the workload without its held-out
 images; its time is the sandboxed command's own wall time. Its trained model and EMA state dicts
-are read as tensors only and written again by this process. In two untimed sandboxes the
+are read as tensors only and written again by this process. In two further sandboxes the
 reference's code (a fresh copy of its tree) encodes the held-out images with them, and the
 method's own tree decodes those latent tokens, with no image in its instance, into the PNGs.
+Decoding time beyond the reference's decoding counts as method time: per workload, T_r is the
+reference's training time and T_c the candidate's plus max(0, its decoding time - the reference's),
+each decoding time the decoding command's own wall time in the same evaluation.
 LPIPS ratios use a floor of 1e-6.
 
 Metrics, per workload (train feedback: development_mean_<name>):
@@ -22,7 +25,7 @@ Metrics, per workload (train feedback: development_mean_<name>):
   reconstructions after PNG quantization; higher is better; pass when strictly above the reference.
 - ordinary_quantized_png_lpips, ema_quantized_png_lpips: mean LPIPS (v0.1, VGG16); lower is
   better; pass when strictly below the reference.
-- method_process_wall_seconds: complete method-process wall time; lower is better; passes when
+- method_process_wall_seconds: method-process wall time, T above; lower is better; passes when
   strictly below the reference.
 
 beats_reference = 1 iff all five metrics pass on every workload.
@@ -59,6 +62,9 @@ PSNR_E = "ema_quantized_png_psnr_db"
 LPIPS_O = "ordinary_quantized_png_lpips"
 LPIPS_E = "ema_quantized_png_lpips"
 TIME = "method_process_wall_seconds"
+# Operator evidence only: the training and decoding commands' own wall times, both sides.
+TRAIN_TIME = "training_seconds"
+DECODE_TIME = "decoding_seconds"
 SPEC_METRICS = (PSNR_O, PSNR_E, LPIPS_O, LPIPS_E, TIME)
 # The train feedback names (task.toml [feedback]), in SPEC_METRICS order.
 VISIBLE = ("development_mean_ordinary_quantized_png_psnr_db", "development_mean_ema_quantized_png_psnr_db",
@@ -334,8 +340,9 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
     weights = output / WEIGHTS
     if not _clean_weights(proc.outputs.get(WEIGHTS), weights):
         fail("trained weights are missing or not plain state dicts")
-    # Untimed: the reference's code loads those weights strictly and encodes the held-out images;
-    # the submission's code decodes the latent tokens alone, with no image in its instance.
+    # Untimed: the reference's code loads those weights strictly and encodes the held-out images.
+    # Then the tree's code decodes the latent tokens alone, with no image in its instance; its time
+    # is kept for the comparison with the paired reference's decoding (evaluate).
     proc = isolate.run(
         encode_command, timeout_seconds=METHOD_TIMEOUT_SECONDS, tree=eval_tree, cwd="{work}",
         inputs={"method_runner.py": METHOD_RUNNER, "workload": workload, WEIGHTS: weights},
@@ -352,6 +359,7 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
         fail(f"decoding exceeded its {proc.limit} limit")
     if proc.returncode:
         fail("decoding failed")
+    decode_seconds = proc.command_seconds
     if not _unpack(proc.outputs.get(RESULT_TAR), output):
         fail("reconstruction output is missing or unreadable")
     # Recompute the authoritative metric in the parent from PNG bytes. This is
@@ -388,6 +396,8 @@ def _run(tree: Path, workload: Path, output: Path, *, candidate: bool = False) -
         LPIPS_O: float(lp["ordinary"]),
         LPIPS_E: float(lp["ema"]),
         TIME: elapsed,
+        TRAIN_TIME: elapsed,
+        DECODE_TIME: decode_seconds,
     }
     if not all(math.isfinite(v) for v in result.values()):
         fail("measurement is not finite")
@@ -434,6 +444,9 @@ def evaluate(tree: str):
             shutil.copytree(PRISTINE, ref_tree)
             subprocess.run(["git", "apply", str(TASK_DIR / "reference.patch")], cwd=ref_tree, check=True)
             references.append(_run(ref_tree, workload, ref_tree / "reference-output"))
+        # Decoding time beyond the paired reference's decoding counts as the candidate's method time.
+        cand, ref = candidates[-1], references[-1]
+        cand[TIME] = cand[TRAIN_TIME] + max(0.0, cand[DECODE_TIME] - ref[DECODE_TIME])
     passes = []
     for i, (cand, ref) in enumerate(zip(candidates, references)):
         decisions = {k: (cand[k] > ref[k]) if HIGHER_IS_BETTER[k] else (cand[k] < ref[k]) for k in SPEC_METRICS}
