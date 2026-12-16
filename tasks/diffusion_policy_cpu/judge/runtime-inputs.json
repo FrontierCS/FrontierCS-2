@@ -615,8 +615,8 @@
       "filename": "torch-2.2.2+cpu-cp310-cp310-linux_x86_64.whl",
       "sha256": "02c4fac3c964e73f5f49003e0060c697f73b67c10cc23f51c592facb29e1bd53",
       "bytes": 186755277,
-      "url": null,
-      "context_file": "runtime-wheels/torch-2.2.2+cpu-cp310-cp310-linux_x86_64.whl"
+      "url": "https://download.pytorch.org/whl/cpu/torch-2.2.2%2Bcpu-cp310-cp310-linux_x86_64.whl",
+      "context_file": null
     },
     {
       "name": "tqdm",

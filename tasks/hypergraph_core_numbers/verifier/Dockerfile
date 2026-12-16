@@ -53,9 +53,11 @@ RUN test ! -e /judge/workloads/graded-a.adj && test ! -e /judge/workloads/graded
 # The train judge's image: the judge without the graded graphs.
 FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
+RUN test ! -e /opt/frontier/task/workloads/graded-a.adj && test ! -e /opt/frontier/task/workloads/graded-b.adj && test ! -e /opt/frontier/task/artifact_manifest.json
 USER 65532:65532
 
-# The final judge's image: the judge without its tests.
-FROM common AS eval
-COPY --chmod=a+rX,a-w --from=judge-eval /judge /opt/frontier/task
-USER 65532:65532
+# The final judge's image: the train judge's image and the graded graphs and their manifest, so
+# that the two images share the feedback graphs in one layer.
+FROM train AS eval
+COPY --chmod=a+rX,a-w --from=judge-eval /judge/artifact_manifest.json /opt/frontier/task/
+COPY --chmod=a+rX,a-w --from=judge-eval /judge/workloads/graded-a.adj /judge/workloads/graded-b.adj /opt/frontier/task/workloads/

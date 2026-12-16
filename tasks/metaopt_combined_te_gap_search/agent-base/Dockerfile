@@ -1,4 +1,18 @@
 ARG AGENT_BASE
+
+# The starter under /frontier/task with its final modes. A mode change in a later layer would
+# store every file again, so the modes are set in a stage of their own, which the image copies in
+# one layer.
+FROM ${AGENT_BASE} AS starter
+# The solver-visible tree, and nothing else: the evaluator, reference search and suite keys are
+# in the verifier's image only. The repository's submission tools replace the base's.
+COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
+COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
+COPY --from=readme /README.md /frontier/task/README.md
+COPY repo /frontier/task/repo
+RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
+    sh /agent-permissions.sh '*.sh'
+
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -36,12 +50,9 @@ RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_inst
 LABEL org.opencontainers.image.title="FrontierCS2 task metaopt_combined_te_gap_search" \
       dev.frontier.problem-id="metaopt_combined_te_gap_search"
 
-# The solver-visible tree, and nothing else: the evaluator, reference search and suite keys are
-# in the verifier's image only. The repository's submission tools replace the base's.
-COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
-COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
-COPY --from=readme /README.md /frontier/task/README.md
-COPY repo /frontier/task/repo
+# A `COPY` of a directory takes its contents but not its own mode, so /frontier is copied to keep
+# /frontier/task's.
+COPY --from=starter /frontier /frontier
 
 # The NuGet cache the C# project builds against offline: restored from the project's pinned
 # package versions, then checked package by package (NuGet's own .nupkg.sha512) against the exact
@@ -95,9 +106,6 @@ RUN cp --recursive /frontier/task/repo/project /tmp/restore \
     && diff /tmp/nuget-expected /tmp/nuget-got \
     && rm /tmp/nuget-got /tmp/nuget-expected \
     && chmod --recursive a+rX,a-w /opt/frontier/nuget
-
-RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
-    sh /agent-permissions.sh '*.sh'
 
 # The first `dotnet` command of a user sets .NET up for them, and takes a named mutex for it, which
 # .NET keeps in /tmp/.dotnet whatever TMPDIR says. Pumpkin gives a sandbox an empty read-only /tmp,

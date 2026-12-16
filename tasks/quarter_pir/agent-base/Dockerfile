@@ -1,4 +1,18 @@
 ARG AGENT_BASE
+
+# The starter under /frontier/task with its final modes. A mode change in a later layer would
+# store every file again, so the modes are set in a stage of their own, which the image copies in
+# one layer.
+FROM ${AGENT_BASE} AS starter
+# The solver-visible tree, and nothing else: the evaluator and reference are in the verifier's
+# image only. The repository's submission tools replace the base's.
+COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
+COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
+COPY --from=readme /README.md /frontier/task/README.md
+COPY repo /frontier/task/repo
+RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
+    sh /agent-permissions.sh '*.sh'
+
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -18,24 +32,19 @@ RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_inst
 LABEL org.opencontainers.image.title="FrontierCS2 task quarter_pir" \
       dev.frontier.problem-id="quarter_pir"
 
-# The solver-visible tree, and nothing else: the evaluator and reference are in the verifier's
-# image only. The repository's submission tools replace the base's.
-COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
-COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
-COPY --from=readme /README.md /frontier/task/README.md
-COPY repo /frontier/task/repo
+# A `COPY` of a directory takes its contents but not its own mode, so /frontier is copied to keep
+# /frontier/task's.
+COPY --from=starter /frontier /frontier
 
 # The modules go.sum pins, from Go's module proxy, checked against go.sum alone: no checksum
 # database vouches for one, go.mod and go.sum stay as they are, and listing the build's
 # packages fails on a module go.sum lacks, which the download takes unchecked. The agent's
 # builds read them offline.
-RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
-    cd /frontier/task/repo/quarter_pir/code \
+RUN cd /frontier/task/repo/quarter_pir/code \
     && export GOMODCACHE=/opt/frontier/go-mod GOFLAGS=-mod=readonly GOSUMDB=off \
     && GOPROXY=https://proxy.golang.org /usr/local/go/bin/go mod download \
     && GOPROXY=off /usr/local/go/bin/go list -deps ./... > /dev/null \
-    && chmod --recursive a+rX /opt/frontier/go-mod \
-    && sh /agent-permissions.sh '*.sh'
+    && chmod --recursive a+rX /opt/frontier/go-mod
 
 USER 1000:1000
 ENV HOME=/workspace TMPDIR=/workspace PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

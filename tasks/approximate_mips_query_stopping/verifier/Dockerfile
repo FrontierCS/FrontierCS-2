@@ -1,5 +1,12 @@
+# The vectors and the function table, which both modes read alike, go into the stage both images
+# start from, so that the images share their layer. Each mode's copy of the judge below is made
+# without them.
+FROM scratch AS judge-data
+COPY judge/judge_data/audio.data_new judge/judge_data/MyfunctionXTheta.data /judge_data/
+
 FROM verifier-base AS common
 ARG DEBIAN_FRONTEND=noninteractive
+COPY --chmod=a+rX,a-w --from=judge-data / /opt/frontier/task
 
 # The judge with this task's evaluator (`eval/evaluator.py`), which recomputes the inner products
 # of the printed results with the judge's own program (`eval/inner_products.cpp`), where the
@@ -9,6 +16,7 @@ COPY judge /judge
 COPY eval/evaluator.py eval/inner_products.cpp /judge/
 RUN echo "52709d8c5e920af64bfba11aed208f472328d475dacdc42d7a1f4c53ef232fce  /judge/evaluator.py" | sha256sum --check --strict - \
     && echo "7c73d0434033159cf1ac2707a993e3ba646ee52f200390a0e6218d6c15775ce9  /judge/inner_products.cpp" | sha256sum --check --strict -
+RUN rm /judge/judge_data/audio.data_new /judge/judge_data/MyfunctionXTheta.data
 
 # The heap capacities that only the final evaluation measures, and the ground truth of the
 # second split's queries, are for the final evaluation alone. The train judge's `evaluator.py`

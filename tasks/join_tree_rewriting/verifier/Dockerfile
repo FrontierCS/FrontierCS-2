@@ -45,11 +45,12 @@ RUN test ! -e /judge/judge/workloads/final
 # The train judge's image: the judge without the final queries' plans.
 FROM common AS train
 COPY --from=judge-train /judge /opt/frontier/task
-RUN /opt/frontier/task/judge/bin/join_runner --help | grep -q -- --validation-outfile
+RUN /opt/frontier/task/judge/bin/join_runner --help | grep -q -- --validation-outfile \
+    && test ! -e /opt/frontier/task/judge/workloads/final
 USER 65532:65532
 
-# The final judge's image: the judge as it is, but for `test_fixtures/`.
-FROM common AS eval
-COPY --from=judge-eval /judge /opt/frontier/task
-RUN /opt/frontier/task/judge/bin/join_runner --help | grep -q -- --validation-outfile
-USER 65532:65532
+# The final judge's image: the train judge's image and the queries' plans with the final ones, so
+# that the two images share the data and the executor, which are most of the judge, in one layer.
+# The plans' directory is copied whole so that `final/` keeps its mode.
+FROM train AS eval
+COPY --from=judge-eval /judge/judge/workloads /opt/frontier/task/judge/workloads

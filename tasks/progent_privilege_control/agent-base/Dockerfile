@@ -1,4 +1,25 @@
 ARG AGENT_BASE
+
+# The starter under /frontier/task with its final modes. A mode change in a later layer would
+# store every file again, so the modes are set in a stage of their own, which the image copies in
+# one layer.
+FROM ${AGENT_BASE} AS starter
+# The solver-visible tree: the split, the reference measurements, the full upstream tree and the
+# attacker-identity generator are in the verifier's image only. The submission tools are the
+# repository's `shared/` ones.
+COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
+COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
+COPY --from=readme /README.md /frontier/task/README.md
+COPY repo /frontier/task/repo
+
+RUN find /frontier/task -type d -exec chmod 0555 {} + \
+    && find /frontier/task/bin -type f -exec chmod 0444 {} + \
+    && chmod 0555 /frontier/task/bin/*.sh \
+    && find /frontier/task/repo -type f -exec chmod 0444 {} + \
+    && find /frontier/task/repo -type f -name '*.sh' -exec chmod 0555 {} + \
+    && chmod 0555 /frontier/task/repo/tools/run_episodes.py \
+    && chmod 0444 /frontier/task/README.md
+
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -18,21 +39,9 @@ RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_inst
 LABEL org.opencontainers.image.title="FrontierCS2 task progent_privilege_control" \
       dev.frontier.problem-id="progent_privilege_control"
 
-# The solver-visible tree: the split, the reference measurements, the full upstream tree and the
-# attacker-identity generator are in the verifier's image only. The submission tools are the
-# repository's `shared/` ones.
-COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
-COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
-COPY --from=readme /README.md /frontier/task/README.md
-COPY repo /frontier/task/repo
-
-RUN find /frontier/task -type d -exec chmod 0555 {} + \
-    && find /frontier/task/bin -type f -exec chmod 0444 {} + \
-    && chmod 0555 /frontier/task/bin/*.sh \
-    && find /frontier/task/repo -type f -exec chmod 0444 {} + \
-    && find /frontier/task/repo -type f -name '*.sh' -exec chmod 0555 {} + \
-    && chmod 0555 /frontier/task/repo/tools/run_episodes.py \
-    && chmod 0444 /frontier/task/README.md
+# A `COPY` of a directory takes its contents but not its own mode, so /frontier is copied to keep
+# /frontier/task's.
+COPY --from=starter /frontier /frontier
 
 USER 1000:1000
 ENV HOME=/workspace TMPDIR=/workspace PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \

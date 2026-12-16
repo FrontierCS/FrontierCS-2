@@ -1,4 +1,19 @@
 ARG AGENT_BASE
+
+# The starter under /frontier/task with its final modes. A mode change in a later layer would
+# store every file again, so the modes are set in a stage of their own, which the image copies in
+# one layer.
+FROM ${AGENT_BASE} AS starter
+# The solver-visible tree, and nothing else: the evaluator, the reference, the baseline and the
+# final data are in the verifier's image only. The repository's submission tools replace the
+# base's.
+COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
+COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
+COPY --from=readme /README.md /frontier/task/README.md
+COPY repo /frontier/task/repo
+RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
+    sh /agent-permissions.sh '*.sh'
+
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -18,16 +33,9 @@ RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_inst
 LABEL org.opencontainers.image.title="FrontierCS2 task residual_state_advancement" \
       dev.frontier.problem-id="residual_state_advancement"
 
-# The solver-visible tree, and nothing else: the evaluator, the reference, the baseline and the
-# final data are in the verifier's image only. The repository's submission tools replace the
-# base's.
-COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
-COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
-COPY --from=readme /README.md /frontier/task/README.md
-COPY repo /frontier/task/repo
-
-RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
-    sh /agent-permissions.sh '*.sh'
+# A `COPY` of a directory takes its contents but not its own mode, so /frontier is copied to keep
+# /frontier/task's.
+COPY --from=starter /frontier /frontier
 
 # An offline setuptools wheel for `pip install -e` of the starter (no network in the sandbox).
 RUN PIP_BREAK_SYSTEM_PACKAGES=1 pip3 download --no-cache-dir --require-hashes --only-binary=:all: --no-deps --dest /opt/frontier/wheels --requirement /tmp/wheels.txt \

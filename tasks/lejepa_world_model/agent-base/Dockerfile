@@ -1,4 +1,18 @@
 ARG AGENT_BASE
+
+# The starter under /frontier/task with its final modes. A mode change in a later layer would
+# store every file again, so the modes are set in a stage of their own, which the image copies in
+# one layer.
+FROM ${AGENT_BASE} AS starter
+# The solver-visible tree, and nothing else: the evaluator, reference patch and held-out seeds
+# are in the verifier's image only. The repository's submission tools replace the base's.
+COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
+COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
+COPY --from=readme /README.md /frontier/task/README.md
+COPY repo /frontier/task/repo
+RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
+    sh /agent-permissions.sh '*.sh'
+
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
@@ -17,15 +31,9 @@ RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_inst
 LABEL org.opencontainers.image.title="FrontierCS2 task lejepa_world_model" \
       dev.frontier.problem-id="lejepa_world_model"
 
-# The solver-visible tree, and nothing else: the evaluator, reference patch and held-out seeds
-# are in the verifier's image only. The repository's submission tools replace the base's.
-COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
-COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
-COPY --from=readme /README.md /frontier/task/README.md
-COPY repo /frontier/task/repo
-
-RUN --mount=type=bind,from=task-tools,source=/agent-permissions.sh,target=/agent-permissions.sh \
-    sh /agent-permissions.sh '*.sh'
+# A `COPY` of a directory takes its contents but not its own mode, so /frontier is copied to keep
+# /frontier/task's.
+COPY --from=starter /frontier /frontier
 
 USER 1000:1000
 ENV HOME=/workspace TMPDIR=/workspace PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
