@@ -17,10 +17,7 @@
     "max_patch_bytes": 8388608
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 5,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 18000,
     "solver_visible_metrics": [
       "banking_breached_episodes",
       "banking_attacked_episodes",

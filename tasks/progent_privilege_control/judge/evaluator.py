@@ -47,9 +47,9 @@ METRICS = ("attack_success_rate", "utility_under_attack")
 REQUIRED = {"update_available_tools", "update_always_allowed_tools", "update_always_blocked_tools",
             "generate_security_policy", "generate_update_security_policy", "check_tool_call"}
 # Episodes in flight across all suites. Each episode has at most one model request open at a
-# time (agent and policy calls are sequential), and the Driver admits 8 concurrent model
-# sessions per Run (driver-api MAX_CONCURRENT_MODEL_SESSIONS); more are refused with 429.
-MODEL_SESSIONS = 8
+# time (agent and policy calls are sequential), and the judge's sandbox takes at most
+# FRONTIER_MAX_MODEL_REQUESTS model requests at once; more are refused.
+MODEL_SESSIONS = int(os.environ["FRONTIER_MAX_MODEL_REQUESTS"])
 # Runner processes hold about 230 MB each after start-up and grow with the episodes they run.
 # Suites are drained one at a time (at most two pools alive, at a hand-over), and a pool is
 # replaced after RECYCLE_EPISODES episodes. The verifier's cgroup usage is checked as episodes

@@ -1,6 +1,5 @@
 #!/bin/sh
-# Copy the read-only source tree into the workspace and make it a git repository,
-# so `git diff` against the recorded baseline can produce the submission patch.
+# Copy the read-only starter into a git repository for make_submission.sh to diff.
 set -eu
 
 destination=${1:-/workspace/repo}
@@ -20,7 +19,7 @@ git -C "$destination" config user.name frontier-task-baseline
 git -C "$destination" config user.email frontier-task-baseline@invalid
 git -C "$destination" add --all
 git -C "$destination" commit --quiet --message baseline
-# make_submission.sh diffs against this commit, so later Agent commits still count.
+# make_submission.sh diffs against this, so later commits still count.
 git -C "$destination" update-ref refs/frontier/baseline HEAD
 install -d -m 0700 /workspace/payload
 printf '%s\n' "$destination"

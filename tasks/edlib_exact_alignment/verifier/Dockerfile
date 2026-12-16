@@ -34,11 +34,9 @@ RUN --mount=type=bind,from=task-tools,source=/verifier-permissions.sh,target=/ve
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# Both judges allow 0.1 s between the program's own timer line and the verifier's elapsed time
-# (`evaluator.py:407`, `checked_duration`): isolate's launcher, which moves itself off the
-# command's CPU (`isolate.py:1345-1348`), stamps the start when it wakes after the exec, and
-# under host load that wake is late, so a short run can print a time longer than the stamped
-# one (60 of 500 runs at 30 ms, by 5 ms at worst). The compared time is the verifier's.
+# Both judges allow 0.1 s between the program's own timer line and the verifier's elapsed time:
+# isolate's launcher stamps the start when it wakes after the exec, late under host load, so a
+# short run can print a time longer than the stamped one (by 5 ms at worst in 500 runs).
 #
 # The held-out workloads, their correctness seed and the qualification record's final
 # reference score are for the final evaluation alone. The train judge's copies of

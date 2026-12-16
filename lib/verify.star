@@ -1,35 +1,28 @@
-"""The bodies that run the shared verifier: the train function's and the final call's. Each runs
-the verifier once, in a fresh sandbox of its target, on the payload, and returns what of its
-result the judge's caller sees."""
+"""The train and final bodies, which each run the shared verifier once on the payload."""
 
-# Where the verifier reads the payload, which its target's environment names
-# `FRONTIER_PAYLOAD_PATH`.
+# Must match the target environment's `FRONTIER_PAYLOAD_PATH`.
 PAYLOAD = "/pumpkin/in/payload/raw"
 
-# The verifier, which reads its mode, its selector and its paths from its target's environment.
 VERIFIER = ["/opt/frontier/verifier"]
 
-# Where the verifier writes its result, which its target's environment names
-# `FRONTIER_RESULT_PATH`, `/frontier/output/result.json`, through the link `/frontier/output`.
+# `FRONTIER_RESULT_PATH`, `/frontier/output/result.json`, seen through the link `/frontier/output`.
 RESULT = "/pumpkin/out/result.json"
 
 def _verified(target, payload):
-    """The result that the verifier writes for `payload` in `target`, whatever its exit status."""
     target.put(PAYLOAD, payload)
     target.run(VERIFIER)
     return json.decode(target.get(RESULT))
 
 def train_call(target: Target, payload: Payload, *, metrics: list[str]):
-    """A train call: the score, the metrics and the failure that the agent sees.
+    """A train call: the part of the result the agent sees.
 
     Args:
       target: the train judge's sandbox.
       payload: the agent's train submission.
-      metrics: the names of the result's `metrics` that the agent sees.
+      metrics: the result's `metrics` the agent sees.
 
     Returns:
-      The result's `raw_score`, each of `metrics` that its `metrics` holds, and its `failure`,
-      each that it holds, by its name.
+      The result's `raw_score`, `metrics` and `failure`, each where present.
     """
     result = _verified(target, payload)
     found = result.get("metrics", {})
@@ -39,21 +32,15 @@ def train_call(target: Target, payload: Payload, *, metrics: list[str]):
     return raw | shown | failure
 
 def final_call(target: Target, submissions):
-    """The final call: the run's score and verdict against the reference, and the rest.
-
-    No agent sees the final's result, so it is returned whole: its `private_metrics` hold the
-    verdict against the reference, which its `metrics` leave out.
+    """The final call.
 
     Args:
       target: the final judge's sandbox.
       submissions: the last saved payload by agent role name.
 
     Returns:
-      For an agent that saved nothing, a `score` and a `beats_reference` of zero and a `summary`
-      that says so, without a run of the verifier. Otherwise the result's `raw_score` as `score`,
-      its `status` unless it is `passed`, which says only that the verification ran and reads as
-      a verdict beside a score, the `beats_reference` of its `private_metrics`, then its
-      `summary`, `metrics`, `private_metrics` and `failure`, each that it holds, by its name.
+      The whole result, since no agent sees it, with `raw_score` as `score`. `status` is left
+      out when `passed`, which would read as a verdict beside a score.
     """
     payload = submissions["agent"]
     if payload == None:

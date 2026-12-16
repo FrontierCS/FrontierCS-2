@@ -1,20 +1,16 @@
-"""Train feedback and operator results from an evaluator's beat-spec decisions (#757).
+"""Train feedback and operator results from an evaluator's beat-spec metrics.
 
-An evaluator returns, in its metrics, the exact per-workload decisions
-``beat_spec_workload_passes`` (one row per workload: ``{"workload": id, "metrics":
-{name: bool}}``, the same metric names in every row) and its binary reward
-``beats_reference``. Those stay in private evidence. A train result carries only the
-aggregate counts and percentages per metric (``beat_spec_progress``) and the evaluator
-metrics the task's ``[feedback]`` table names (config.yaml
-``evaluation.solver_visible_metrics``); neither workload identities nor reference
-measurements cross the judge boundary. There is no per-task spec file: the evaluator's
-rows define the metric names and its ``beats_reference`` is the authority.
+An evaluator's metrics hold ``beat_spec_workload_passes``, one row per workload:
+``{"workload": id, "metrics": {name: bool}}`` with the same names in every row, and
+``beats_reference``, 0 or 1. A train result gets only per-metric pass counts
+(``beat_spec_progress``) and the metrics ``evaluation.solver_visible_metrics`` names.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 PRIVATE_WORKLOAD_PASSES = "beat_spec_workload_passes"
 PUBLIC_PROGRESS = "beat_spec_progress"
@@ -40,12 +36,8 @@ def _safe_metric(key: str) -> bool:
 
 
 def _contains_private_workload_identity(value: Any, workload_ids: set[str]) -> bool:
-    """Whether a nested string or map key equals an exact private identity.
-
-    Identity equality is intentional: arbitrary absolute feedback can naturally
-    contain an identifier as a substring, while returning the exact identifier
-    as a string or structured key lets a solver join feedback to a private row.
-    """
+    # Exact equality: feedback may contain an identifier as a substring harmlessly, but an
+    # exact one lets a solver join feedback to a private row.
     if isinstance(value, str):
         return value in workload_ids
     if isinstance(value, dict):
@@ -71,7 +63,6 @@ def _beats_reference(metrics: dict[str, Any]) -> int:
 
 
 def progress(metrics: dict[str, Any]) -> dict[str, Any]:
-    """Aggregate the evaluator's workload decisions per metric."""
     rows = metrics.get(PRIVATE_WORKLOAD_PASSES)
     if not isinstance(rows, list) or not rows:
         raise ValueError(f"metrics.{PRIVATE_WORKLOAD_PASSES} must be a non-empty list")
@@ -82,13 +73,14 @@ def progress(metrics: dict[str, Any]) -> dict[str, Any]:
     for index, row in enumerate(rows):
         where = f"metrics.{PRIVATE_WORKLOAD_PASSES}[{index}]"
         if not isinstance(row, dict):
-            raise ValueError(f"{where} must be an object")
+            raise ValueError(f"{where} must be an object")  # noqa: TRY004 - callers take every malformed field as a ValueError
         workload = row.get("workload")
         if not isinstance(workload, str) or not workload.strip():
             raise ValueError(f"{where}.workload must be a non-empty string")
         if workload in seen_workloads:
             raise ValueError(
-                f"metrics.{PRIVATE_WORKLOAD_PASSES} contains duplicate workload {workload!r}")
+                f"metrics.{PRIVATE_WORKLOAD_PASSES} contains duplicate workload {workload!r}"
+            )
         seen_workloads.add(workload)
         decisions = row.get("metrics")
         if not isinstance(decisions, dict) or not decisions:
@@ -101,10 +93,11 @@ def progress(metrics: dict[str, Any]) -> dict[str, Any]:
         elif set(decisions) != set(metric_names):
             raise ValueError(
                 f"{where}.metrics must contain exactly {sorted(metric_names)!r}, "
-                "the metrics of every other workload")
+                "the metrics of every other workload"
+            )
         for name in metric_names:
             if not isinstance(decisions[name], bool):
-                raise ValueError(f"{where}.metrics.{name} must be boolean")
+                raise ValueError(f"{where}.metrics.{name} must be boolean")  # noqa: TRY004 - callers take every malformed field as a ValueError
             passed[name] += int(decisions[name])
     _beats_reference(metrics)
 
@@ -121,9 +114,9 @@ def progress(metrics: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def public_metrics(metrics: dict[str, Any], *, visible: Iterable[str]) -> dict[str, Any]:
-    """The train result's metrics: the allowlisted evaluator values (task.toml [feedback],
-    passed in from config.yaml) and the aggregate beat-spec progress."""
+def public_metrics(
+    metrics: dict[str, Any], *, visible: Iterable[str]
+) -> dict[str, Any]:
     allowed = {str(name) for name in visible}
     result = {
         key: value
@@ -133,8 +126,9 @@ def public_metrics(metrics: dict[str, Any], *, visible: Iterable[str]) -> dict[s
     result[PUBLIC_PROGRESS] = progress(metrics)
     workload_ids = {row["workload"] for row in metrics[PRIVATE_WORKLOAD_PASSES]}
     for key, value in result.items():
-        if (key != PUBLIC_PROGRESS
-                and _contains_private_workload_identity(value, workload_ids)):
+        if key != PUBLIC_PROGRESS and _contains_private_workload_identity(
+            value, workload_ids
+        ):
             raise ValueError(
                 f"solver-visible metric {key!r} equals a private workload identifier "
                 "in a nested string or map key"
@@ -143,12 +137,7 @@ def public_metrics(metrics: dict[str, Any], *, visible: Iterable[str]) -> dict[s
 
 
 def private_metrics(metrics: dict[str, Any]) -> dict[str, Any] | None:
-    """Return validated operator-only metrics for a scored final evaluation.
-
-    The caller controls mode, diagnostic exclusions, transport size, and error
-    redaction. Neither these reference measurements nor this envelope belong in
-    solver-visible feedback.
-    """
+    """Operator-only metrics for a final evaluation; never solver-visible."""
     if "beats_reference" not in metrics:
         return None
     result = {

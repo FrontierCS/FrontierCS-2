@@ -20,10 +20,7 @@
     "cpus": 8
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 100,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 18000,
     "solver_visible_metrics": [
       "train_br_mis_pki_mean",
       "train_cyc_wp_pki_mean",

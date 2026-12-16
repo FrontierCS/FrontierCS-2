@@ -19,10 +19,7 @@
     "build_timeout_seconds": 600
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 8,
     "max_metrics_bytes": 3145728,
-    "max_train_wall_seconds": 48000,
     "solver_visible_metrics": [
       "candidate_public_server_compute_time_ns_median",
       "candidate_public_online_time_ms_median",

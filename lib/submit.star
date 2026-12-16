@@ -1,4 +1,4 @@
-"""The body of the agent's now function `final`, by which it submits."""
+"""The body of the agent's `final` grant."""
 
 FINAL_HELP = "Save or replace your submission. Set finalize=true to lock it and end your work. Returns stored or accepted."
 
@@ -11,7 +11,7 @@ def submit(run: Run, payload: Payload, finalize: bool = False) -> dict[str, str]
       finalize: whether the call also ends the agent's work.
 
     Returns:
-      The selection's state: `stored`, or `accepted` once the work has ended.
+      `stored`, or `accepted` once the work has ended.
     """
     run.set_submission(payload)
     if finalize:

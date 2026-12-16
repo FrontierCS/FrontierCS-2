@@ -62,10 +62,7 @@
     "storage_mb": 32768
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 3,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 21600,
     "solver_visible_metrics": [
       "candidate_median_execution_time_ms",
       "candidate_median_throughput_mflops",

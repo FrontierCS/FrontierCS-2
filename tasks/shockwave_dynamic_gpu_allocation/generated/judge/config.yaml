@@ -18,7 +18,6 @@
     "max_patch_bytes": 262144
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
     "average_jct_scale_seconds": 7000.0,
     "average_jct_weight": 40.0,
     "cluster_spec": "4:0:0",
@@ -26,9 +25,7 @@
     "fairness_offset_rho": 0.05,
     "makespan_scale_seconds": 12000.0,
     "makespan_weight": 40.0,
-    "max_dev_submissions": 3,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 5400,
     "num_gpus_per_server": "1:1:1",
     "seed": 0,
     "solver_visible_metrics": [

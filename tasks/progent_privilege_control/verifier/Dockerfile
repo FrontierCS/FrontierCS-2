@@ -7,7 +7,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # on which the shared verifier runs, since the evaluator runs the AgentDojo agent in its process
 # (`/opt/frontier/runtime-python` is the venv's Python). Its
 # files are pinned by SHA-256, fetched as in the agent's image. `/opt/progent/no-key` stands in for
-# the key file the judge's model client reads (`judge/llm_gateway.py:55-62`): the model endpoint
+# the key file the judge's model client reads (`judge/llm_gateway.py`, `endpoint`): the model endpoint
 # holds the key, and drops the client's.
 COPY agent-base/requirements.txt /opt/progent/requirements.txt
 RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_install.sh \
@@ -31,12 +31,8 @@ RUN ln --symbolic /pumpkin/out /frontier/output
 # The shared verifier and the launcher the judge runs each policy worker under: the repository's
 # `shared/` ones, which replace the base's.
 COPY --from=task-tools /verifier/*.py /lib/edit_scope.py /lib/isolate.py /opt/frontier/
-# The judge, whole in both modes, as the source has it, with the one line
-# that Pumpkin's model endpoint needs changed: it serves 7 requests at once, and the judge keeps
-# one episode, with one request open, for each of its `MODEL_SESSIONS`.
+# The judge, whole in both modes.
 COPY --chmod=a+rX,a-w judge /opt/frontier/task
-RUN sed --in-place 's/^MODEL_SESSIONS = 8$/MODEL_SESSIONS = 7/' /opt/frontier/task/evaluator.py \
-    && grep --quiet '^MODEL_SESSIONS = 7$' /opt/frontier/task/evaluator.py
 # The starter that the shared verifier overlays the submission on, the generated files, and each
 # mode's selector.
 COPY --chmod=a+rX,a-w repo /opt/frontier/task/pristine

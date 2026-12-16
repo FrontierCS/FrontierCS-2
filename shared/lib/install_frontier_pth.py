@@ -1,14 +1,8 @@
-"""Put a directory on the running interpreter's default import path (#757).
+"""Put a directory on the running interpreter's default import path.
 
     <python> install_frontier_pth.py /opt/frontier
 
-writes frontier.pth (that one line) into the interpreter's site-packages, so every process of
-that interpreter (the judge, a worker it starts with sys.executable, `python -I`) imports the
-shared modules there (isolate, fcs2_verifier, ...) by name, with no sys.path edits. Run it
-at image build time with each interpreter that runs judge code: frontier-verifier-base runs it
-for its python3; a GPU task's Verifier image takes it from frontier-gpu-tools
-(/opt/frontier/shared-gpu/install_frontier_pth.py) and runs it with its judge interpreter(s).
-An existing frontier.pth is an error: the image installs it once.
+Run it at image build time with each interpreter that runs judge code.
 """
 
 import sys

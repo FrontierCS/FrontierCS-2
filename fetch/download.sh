@@ -1,10 +1,9 @@
 #!/bin/sh
-# Downloads the files a pins file names, each checked against its SHA-256, so that a build which
-# would fetch them itself finds them in place, and gets them only if they are these bytes.
+# Downloads pinned files so that a build which would fetch them finds them in place.
 #
 #     download.sh PINS DIRECTORY
 #
-# PINS has a line `<sha256> <url> <path>` for each file, which is saved at DIRECTORY/<path>.
+# PINS has a line `<sha256> <url> <path>` for each file, saved at DIRECTORY/<path>.
 set -eu
 pins=$1
 directory=$2

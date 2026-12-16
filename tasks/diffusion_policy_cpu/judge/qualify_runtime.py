@@ -44,7 +44,6 @@ from pathlib import Path
 assert os.getpid() != PARENT_PID
 assert Path('public.txt').read_text() == 'public'
 assert 'QUALIFICATION_PRIVATE_CANARY' not in os.environ
-assert 'FRONTIER_VERIFIER_TOKEN' not in os.environ
 print(json.dumps({'separate_process': True, 'public_cwd': True, 'environment_scrubbed': True}))
 '''.replace("PARENT_PID", str(os.getpid())))
         argv, options = worker_launch(app, worker, task / "bridge_protocol.py", runtime={

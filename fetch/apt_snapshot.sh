@@ -1,12 +1,10 @@
 #!/bin/sh
-# Points apt at one dated snapshot of Ubuntu's archive, and at nothing else, for a base image that
-# sets none: its own archive and any other list in it (NVIDIA's CUDA repository, which no
-# snapshot covers) are removed, and a failed request is tried up to 10 times.
+# Points apt at one dated snapshot of Ubuntu's archive and nothing else, dropping lists such as
+# NVIDIA's CUDA repository, which no snapshot covers.
 #
 #     apt_snapshot.sh CODENAME SNAPSHOT
 #
-# CODENAME is the base's Ubuntu release (`jammy`, `noble`), SNAPSHOT a snapshot.ubuntu.com
-# timestamp such as `20261103T000000Z`, the one FrontierCS's shared bases are set to.
+# SNAPSHOT is a snapshot.ubuntu.com timestamp such as `20261103T000000Z`.
 set -eu
 codename=$1
 snapshot=$2

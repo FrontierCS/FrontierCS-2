@@ -1,13 +1,10 @@
 #!/bin/sh
-# Makes the commits a pins file names the only ones that `git clone https://github.com/...` can
-# get, so that a build which clones a repository by a tag gets the commit pinned for it.
+# Makes a build that clones `https://github.com/<repository>` by tag get the pinned commit, by
+# redirecting GitHub system-wide to local mirrors.
 #
 #     git_mirror.sh PINS MIRROR_DIRECTORY
 #
-# PINS has a line `<owner>/<repository> <tag> <commit>` for each repository. Each commit is
-# fetched from GitHub, which names it by its full ID, into a bare repository at
-# MIRROR_DIRECTORY/<owner>/<repository> with the tag on it, and git is then told, system-wide,
-# to read `https://github.com/` from MIRROR_DIRECTORY.
+# PINS has a line `<owner>/<repository> <tag> <commit>` for each repository.
 set -eu
 pins=$1
 mirror=$2

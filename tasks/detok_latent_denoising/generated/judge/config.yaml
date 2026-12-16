@@ -18,10 +18,7 @@
     "max_patch_bytes": 262144
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 6,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 32400,
     "solver_visible_metrics": [
       "development_mean_ordinary_quantized_png_psnr_db",
       "development_mean_ema_quantized_png_psnr_db",

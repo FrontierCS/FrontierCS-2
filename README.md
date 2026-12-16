@@ -142,7 +142,7 @@ Pumpkin's latest release; `./pumpkin --help` describes the one pinned here.
 - `fetch/`: the helpers that recipes run to fetch what a digest pins.
 - `pumpkin`, `.pumpkinversion`, `PUMPKIN.star`: the launcher, the release it runs, and the root of
   the tasks' `//` labels.
-- `ci.py`: the checks every change must pass.
+- `ci.py`: the checks every change must pass. It also needs `uv`, which runs Ruff and ty.
 
 ## Released runs
 

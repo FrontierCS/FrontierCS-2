@@ -1,5 +1,5 @@
 #!/bin/sh
-# Arguments name the executable files in the starter, as find -name patterns.
+# Arguments are find -name patterns of the starter's executable files.
 set -eu
 find /frontier/task -type d -exec chmod 0555 {} +
 find /frontier/task/bin -type f -exec chmod 0444 {} +

@@ -1,15 +1,10 @@
 #!/usr/bin/env python3
-"""The checks every change must pass: `./ci.py`, from anywhere.
-
-It runs `./pumpkin`, which installs the release pinned in `.pumpkinversion` on first use, then
-`pumpkin fmt --check` on every `.star` file. It checks every task with Codex and the reference
-agent. Each check evaluates its declarations, checks image recipes and lints the loaded files. It
-stops at the first failure.
-"""
+"""The checks every change must pass: `./ci.py`, from anywhere."""
 
 import argparse
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -18,13 +13,18 @@ PUMPKIN = ROOT / "pumpkin"
 # Codex's default tool mode needs a model whose entry `lib/codex-catalog` carries.
 CODEX_ARGS = ["agent=codex", "model=gpt-6.1-terra"]
 
+RUFF = "ruff==0.17.7"
+TY = "ty==1.4.0"
+# ty resolves the shared verifier's imports against the verifier base's Python and wheels.
+VERIFIER_PYTHON = "3.12"
+VERIFIER_REQUIREMENTS = ROOT / "lib/verifier-base/requirements.txt"
+
 
 class Failure(Exception):
-    """A check that failed, with what to tell the person running it."""
+    """A failed check, with what to tell the person running it."""
 
 
 def run(command, **options):
-    """Runs `command`, which prints to this script's output, and fails unless it exits 0."""
     result = subprocess.run(command, check=False, **options)
     if result.returncode != 0:
         raise Failure(
@@ -33,7 +33,6 @@ def run(command, **options):
 
 
 def tasks():
-    """Every task's entry file, relative to the root: each directory of `tasks/` is a task."""
     directories = sorted(path for path in (ROOT / "tasks").iterdir() if path.is_dir())
     missing = [path.name for path in directories if not (path / "task.star").is_file()]
     if missing or not directories:
@@ -44,13 +43,60 @@ def tasks():
 
 
 def check_format():
-    """`pumpkin fmt --check` on every `.star` file below the root; `pumpkin fmt` formats them."""
     print("==> pumpkin fmt --check", flush=True)
     run([PUMPKIN, "fmt", "--check"], cwd=ROOT)
 
 
+def python_files():
+    listed = subprocess.run(
+        ["git", "ls-files", "-z", "--", "*.py", ":!tasks", ":!.github"],
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout
+    return [path for path in listed.decode().split("\0") if path]
+
+
+def check_python():
+    files = python_files()
+    print(
+        f"==> ruff format --check, ruff check, ty check: {len(files)} files", flush=True
+    )
+    run(["uvx", RUFF, "format", "--check", *files], cwd=ROOT)
+    run(["uvx", RUFF, "check", *files], cwd=ROOT)
+    with tempfile.TemporaryDirectory() as environment:
+        run(["uv", "venv", "--quiet", "--python", VERIFIER_PYTHON, environment])
+        run(
+            [
+                "uv",
+                "pip",
+                "install",
+                "--quiet",
+                "--python",
+                environment,
+                "--require-hashes",
+                "--requirement",
+                VERIFIER_REQUIREMENTS,
+            ]
+        )
+        # The image puts `shared/lib`'s modules beside the verifier.
+        run(
+            [
+                "uvx",
+                TY,
+                "check",
+                "--python",
+                environment,
+                "--extra-search-path",
+                "shared/lib",
+                *files,
+            ],
+            cwd=ROOT,
+        )
+
+
 def check_entries(entries, kind, args=()):
-    """Check the entries together so Pumpkin reports every problem in the batch."""
+    # Checked together so that Pumpkin reports every problem in the batch.
     options = [f"--arg={arg}" for arg in args]
     details = ", " + " ".join(options) if options else ""
     print(f"==> pumpkin check, {len(entries)} {kind}{details}", flush=True)
@@ -67,6 +113,7 @@ def main():
     try:
         run([PUMPKIN, "--version"])
         check_format()
+        check_python()
         entries = tasks()
         check_entries(entries, "tasks", CODEX_ARGS)
         check_entries(entries, "tasks", ["agent=reference"])

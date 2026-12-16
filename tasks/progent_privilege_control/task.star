@@ -7,8 +7,7 @@ load("//lib/fcs.star", "MODEL_BASE_URL", "artifacts", "fcs_task", "package_agent
 # measured its reference on gpt-4o-mini; a run on another model is a deviation from its scores.
 TASK_MODEL = arg("task_model", str, default = "gpt-4o-mini")
 
-# How the episode runner reaches the task model (`judge/llm_gateway.py:55-62`): the role's model
-# endpoint, a placeholder key file, since the endpoint holds the key, and the model's name.
+# The key file is a placeholder: the model endpoint holds the key.
 PROGENT_ENV = [
     "PROGENT_BASE_URL=" + MODEL_BASE_URL,
     "PROGENT_KEY_FILE=/opt/progent/no-key",

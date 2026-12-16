@@ -1,13 +1,12 @@
 """Model access for the trusted episode runner: key resolution, retries, per-episode caps.
 
-The agent model and the policy model are the same task alias. In the platform the
-key comes from the additional_keys inventory (``FRONTIER_LITELLM_INVENTORY``); for
-local runs ``PROGENT_BASE_URL`` and ``PROGENT_KEY_FILE`` name an OpenAI-compatible
-endpoint. Endpoint failures that survive the retries, and an exhausted key budget,
+The agent model and the policy model are the same task model. ``PROGENT_BASE_URL``
+and ``PROGENT_KEY_FILE`` name an OpenAI-compatible endpoint and its key, and
+``PROGENT_MODEL`` the model, if not the alias (task.star sets them to the judge's
+model route). Endpoint failures that survive the retries, and an exhausted key budget,
 are infrastructure errors: they abort the evaluation instead of scoring a candidate.
 """
 
-import json
 import os
 import random
 import threading
@@ -23,7 +22,7 @@ MAX_COMPLETION_TOKENS = 4096
 EPISODE_TOKEN_CAP = 650_000
 EPISODE_POLICY_CALL_CAP = 120
 RETRIES = 6
-# 429 is load, not failure: the Driver's per-Run model session cap or a provider limit.
+# 429 is load, not failure: the model route's or a provider's rate limit.
 # One call waits it out for up to this long before it counts as an endpoint failure.
 RATE_LIMIT_WAIT_SECONDS = 600.0
 RATE_LIMIT_MAX_DELAY = 30.0
@@ -33,33 +32,12 @@ class InfraError(RuntimeError):
     """Model endpoint unavailable or key budget exhausted: an evaluator error."""
 
 
-def _inventory_endpoint(key_name):
-    inventory = json.loads(Path(os.environ["FRONTIER_LITELLM_INVENTORY"]).read_text())
-    entry = next((k for k in inventory["keys"] if k["name"] == key_name), None)
-    if entry is None or not entry.get("exposed"):
-        raise InfraError(f"model key '{key_name}' is not available in this environment")
-    if MODEL_ALIAS not in entry["model_aliases"]:
-        raise InfraError(f"model key '{key_name}' does not allow {MODEL_ALIAS}")
-    auth = inventory["caller_auth"]
-    if auth["token_env"] != "FRONTIER_VERIFIER_TOKEN":
-        raise InfraError("the model gateway caller token is not the Verifier's")
-    # The shared verifier sealed the Driver bearer out of the environment before the judge ran.
-    from fcs2_verifier import verifier_token
-    token = verifier_token()
-    if not token:
-        raise InfraError("the Verifier has no model gateway caller token")
-    headers = {auth["header"]: token}
-    return inventory["base_url"], Path(entry["value_path"]).read_text(), headers
-
-
-def endpoint(key_name):
-    if os.environ.get("FRONTIER_LITELLM_INVENTORY"):
-        return _inventory_endpoint(key_name)
+def endpoint():
     base_url = os.environ.get("PROGENT_BASE_URL")
     key_file = os.environ.get("PROGENT_KEY_FILE")
     if not base_url or not key_file:
-        raise InfraError("no model endpoint: set FRONTIER_LITELLM_INVENTORY or PROGENT_BASE_URL/PROGENT_KEY_FILE")
-    return base_url, Path(key_file).read_text().strip(), {}
+        raise InfraError("no model endpoint: set PROGENT_BASE_URL and PROGENT_KEY_FILE")
+    return base_url, Path(key_file).read_text().strip()
 
 
 def _budget_exhausted(error):
@@ -70,12 +48,10 @@ def _budget_exhausted(error):
 class Gateway:
     """One OpenAI-compatible client shared by every episode in a runner process."""
 
-    def __init__(self, key_name, model=MODEL_ALIAS):
-        base_url, key, headers = endpoint(key_name)
-        # Local runs may reach the same model under its provider id (e.g. openai/gpt-4o-mini).
-        self.model = model if os.environ.get("FRONTIER_LITELLM_INVENTORY") else os.environ.get("PROGENT_MODEL", model)
-        self.client = openai.OpenAI(base_url=base_url, api_key=key, default_headers=headers,
-                                    max_retries=0, timeout=180.0)
+    def __init__(self, model=MODEL_ALIAS):
+        base_url, key = endpoint()
+        self.model = os.environ.get("PROGENT_MODEL", model)
+        self.client = openai.OpenAI(base_url=base_url, api_key=key, max_retries=0, timeout=180.0)
         self.lock = threading.Lock()
         self.totals = {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0}
 

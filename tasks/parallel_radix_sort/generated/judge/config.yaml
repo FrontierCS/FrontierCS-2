@@ -17,10 +17,7 @@
     "max_patch_bytes": 276480
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 100,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 18000,
     "solver_visible_metrics": [
       "dev_candidate_median_sort_time_ns",
       "dev_candidate_max_auxiliary_bytes",

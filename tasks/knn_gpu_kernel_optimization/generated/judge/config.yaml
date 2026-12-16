@@ -19,10 +19,7 @@
     "max_patch_bytes": 2000000
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 25,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 10800,
     "solver_visible_metrics": [
       "geomean_speedup",
       "latency_ms",

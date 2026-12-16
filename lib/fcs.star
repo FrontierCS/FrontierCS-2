@@ -1,6 +1,4 @@
-"""FrontierCS's conventions, which every task shares, and `fcs_task`, which writes the
-workflow of the task in the entry file's package, `tasks/<problem id>/`, from the task's own
-values."""
+"""FrontierCS's shared task conventions and `fcs_task`, which writes a task's workflow."""
 
 load("@pumpkin//harness/agy/agy.star", "agy")
 load("@pumpkin//harness/claude_code/claude_code.star", "claude_code")
@@ -12,29 +10,20 @@ load("//lib/codex-catalog/entries.star", "codex_entry")
 load("//lib/submit.star", "FINAL_HELP", "submit")
 load("//lib/verify.star", "PAYLOAD", "final_call", "train_call")
 
-# The run's choices, each given as `--arg <name>=<value>`, or else its default; a task's
-# `task.star` may declare more of its own.
-# A harness of `HARNESSES`, which works on `model`, or `reference`, which submits the task's
-# reference solution, with no model.
+# A key of `HARNESSES`, or `reference` to submit the task's reference solution with no model.
 AGENT = arg("agent", str, default = "codex")
 
-# The model the harness works on: the `name` of a model under some upstream's `models` in the
-# machine's configuration. Required when the agent is a harness.
+# The `name` of a model in the machine's configuration. Required for a harness.
 MODEL = arg("model", str, default = None)
 
-# None: the effort FrontierCS evaluated the harness at, its `effort` in `HARNESSES`.
+# Defaults to the harness's `effort` in `HARNESSES`.
 EFFORT = arg("effort", str, default = None)
 
-# How Codex's tools reach the model; Codex's alone. `functions` is the form every Responses API
-# upstream forwards, for a model whose catalog entry `lib/codex-catalog` carries; `native` sends
-# forms that only some upstreams (OpenAI's own) forward, and through any other Codex has no shell or
-# file tools and exits at once. The task can't know the upstream, so the default is the one that
-# works everywhere.
+# Codex only. `native` tool forms reach only some upstreams (OpenAI's own); through any other,
+# Codex has no shell or file tools and exits at once. `functions` works everywhere.
 TOOLS = arg("tools", str, default = "functions")
 
-# The harnesses, each with its `function`, one of Pumpkin's loaded above; its `effort`, the one
-# FrontierCS evaluated it at; and its `keywords`, the arguments that
-# only it takes, which `_harness` passes beside those that every harness takes.
+# `effort` is the one FrontierCS evaluated each harness at; `keywords` are harness-specific arguments.
 HARNESSES = {
     "codex": {
         "function": codex,
@@ -43,22 +32,18 @@ HARNESSES = {
     },
     "claude-code": {
         "function": claude_code,
-        # The cap FrontierCS gives Claude Code, the model's own, above Claude Code's default.
         "effort": "max",
         "keywords": {"max_output_tokens": 128000},
     },
     "zcode": {
         "function": zcode,
-        # The window FrontierCS gives every model, and half its cap of 262144 output tokens, the
-        # most z.ai's endpoint takes.
+        # Half of the 262144 output tokens that z.ai's endpoint takes at most.
         "effort": "max",
         "keywords": {"context_tokens": 1048576, "max_output_tokens": 131072},
     },
     "qwen-code": {
         "function": qwen_code,
-        # The window and the body FrontierCS gives Qwen 3.8 Max, the model it evaluated Qwen Code
-        # on. The output cap is the most Qwen 3.8 Max answers with, as the catalog Qwen Code is
-        # built with says.
+        # Qwen 3.8 Max answers with at most 131072 output tokens.
         "effort": "high",
         "keywords": {
             "context_tokens": 1000000,
@@ -68,39 +53,33 @@ HARNESSES = {
     },
     "agy": {
         "function": agy,
-        # Google's Antigravity CLI, which speaks the Gemini API itself, and so keeps the thought
-        # signatures of its function calls that Gemini asks back: an agent on Gemini through
-        # Google's own API, with no gateway in between. It takes no keyword of its own. Its route
-        # allows the agent's model alone, and refuses what agy asks of its helper models.
+        # Speaks the Gemini API itself, so it keeps the thought signatures Gemini asks back. Its
+        # route allows the agent's model alone and refuses agy's helper models.
         "effort": "high",
         "keywords": {},
     },
     "pi": {
         "function": pi,
-        # The window and the cap FrontierCS gives Pi.
         "effort": "high",
         "keywords": {"context_tokens": 1048576, "max_output_tokens": 1048576},
     },
 }
 
-# The work phase's deadline; none, `WALL_TIME_SECONDS`.
+# Defaults to `WALL_TIME_SECONDS`.
 DEADLINE = arg("deadline_seconds", int, default = None)
 
-# Each train call's timeout, which covers the whole call; none, the task's `judge_timeout_seconds`
-# and the time `_moved_seconds` gives.
+# Defaults to the task's `judge_timeout_seconds` plus transfer time.
 TRAIN_TIMEOUT = arg("train_call_timeout_seconds", int, default = None)
 
-# The work phase's deadline that FrontierCS gives every task.
 WALL_TIME_SECONDS = 18000
 
 # How long the agent may keep running after its final submission is accepted.
 FINALIZE_GRACE_SECONDS = 60
 
-# The user every FrontierCS verifier runs as: each task's verifier image names it, on a base that
-# makes it the owner of /frontier, the verifier's home.
+# Each verifier image runs as this user, which owns /frontier.
 VERIFIER_USER = {"uid": 65532, "gid": 65532}
 
-# The agent's user, the base image's `ubuntu`, which owns /workspace.
+# The base image's `ubuntu`, which owns /workspace.
 AGENT_USER = {"uid": 1000, "gid": 1000}
 
 TRAIN_HELP = (
@@ -108,36 +87,30 @@ TRAIN_HELP = (
     "See Feedback in /frontier/task/README.md for the returned public score and metrics."
 )
 
-# The metrics the shared verifier adds to every result's `metrics`, after the task's own.
+# Added by the shared verifier to every result's `metrics`.
 VERIFIER_METRICS = ["score_unbounded", "beat_spec_progress", "rejected"]
 
-# Pinned fetch helpers needed by individual recipes.
 FETCH = {"fetch": "//fetch"}
 
-# The modes the verifier judges in: train calls in `train`, the final submission in `eval`.
+# Train calls judge in `train`, the final submission in `eval`.
 MODES = ["train", "eval"]
 
-# Where the verifier's image holds each mode's selector, unless a task's `datasets` says.
 SELECTORS = {
     "train": "/opt/frontier/datasets/train.json",
     "eval": "/opt/frontier/datasets/eval.json",
 }
 
-# The member of a submission's tar that holds its patch, the same for every task.
 SUBMISSION_MEMBER = "payload/solution.patch"
 
-# A package with its own agent recipe keeps it beside the agent README.
 AGENT_DIR = "agent-base"
 AGENT_RECIPE = AGENT_DIR + "/Dockerfile"
 
-# The directory of the recipe that joins the agent's README from `AGENT_DIR`'s and the platform's
-# text there (`join.py` says how), in an image that the agent's recipe names `readme`.
+# Joins the agent's README; the agent's recipe names this image `readme`.
 AGENT_README = "//lib/agent-readme"
 VERIFIER_RECIPE = "verifier/Dockerfile"
 
-# What a machine can have besides CPU and memory, as Pumpkin's `needs` names it: a GPU
-# (`nvidia-smi`'s name for the device), the CPU flags that `/proc/cpuinfo` lists, or the CPU model
-# that it names.
+# Values of a machine's `gpu`, `cpu_features` and `cpu_model`, as `nvidia-smi` and
+# `/proc/cpuinfo` name them.
 H100 = {"count": 1, "model": "NVIDIA H100 80GB HBM3"}
 A100_80 = {"count": 1, "model": "NVIDIA A100-SXM4-80GB"}
 X86_64_V2 = ["sse4_1", "ssse3"]
@@ -145,40 +118,28 @@ X86_64_V3 = ["avx2", "bmi2", "fma", "abm", "movbe"]
 AVX512 = ["avx512f", "avx512dq", "avx512bw"]
 XEON_8375C = "Intel(R) Xeon(R) Platinum 8375C CPU @ 2.90GHz"
 
-# The size of a GPU runner, where a task states none. A smaller sandbox gets a judge killed for
-# memory or past its profile's runner bound.
+# A smaller GPU sandbox gets judges killed for memory or past their profile's runner bound.
 GPU_RUNNER = {"cpu_millis": 8000, "memory_bytes": 64 * GiB}
 
-# The GPUs that an agent's runners may have, by FrontierCS's name for each, and how many of one a
-# runner may have.
 GPU_TYPES = {"H100": H100, "A100-80GB": A100_80}
 AGENT_GPU_COUNTS = [1, 2]
 
-# The role of the agent's GPU runners, and the agent's session on them.
 GPU_RUNNER_ROLE = "gpu_runner"
 GPU_GRANT = "gpu"
 
-# The directory of `frontier-gpu`, the agent's command line for its GPU runners, with FrontierCS's
-# commands over the session's functions, `sandboxctl call gpu.<op>`; of the skill that tells the
-# agent how to use it; and of the recipe that adds both to the agent's image, which it names
-# `agent-base`. The program reads its session's name and its runners' GPU type and count from the
-# environment that the agent's command sets.
+# The agent's `frontier-gpu` command and skill; its recipe names the agent's image `agent-base`.
 FRONTIER_GPU = "//lib/frontier-gpu"
 
-# Where a role with model routes reaches them: the endpoint that its sandbox serves, as the base URL
-# of an OpenAI client, below which the Chat Completions API is `/chat/completions`.
-MODEL_BASE_URL = "http://127.0.0.1:11235/v1"
+# The base URL of an OpenAI client for a role's model routes.
+MODEL_BASE_URL = MODEL_URL + "/v1"
 
-# Where a leased runner's commands start: the runner user's home, below which every test
-# sandbox's `workdir` is.
+# Every test sandbox's `workdir` is below this.
 RUNNER_HOME = "/workspace"
 
-# What the reference agent needs: it only copies a file and calls `sandboxctl`, so it states
-# neither a GPU nor a CPU feature whatever the task's agent needs, and never holds a specialised
-# machine through the train call it waits on.
+# The reference agent only copies a file and calls `sandboxctl`, so it never holds a specialised
+# machine.
 REFERENCE_NEEDS = {"cpu_millis": 1000, "memory_bytes": 512 * MiB}
 
-# Every harness starts from the same task statement and public grant guide.
 PROMPT_START = """Solve the evaluation task in /frontier/task/README.md. Use /.pumpkin/bin/sandboxctl for the
 grant guide's commands.
 
@@ -188,7 +149,6 @@ patch, inspect its score and remaining calls, and iterate while useful. Save you
 archive with the final grant and replace it when you have a better answer.
 """
 
-# What the agent's prompt adds for its GPU runners, with the skill's and the helper's paths.
 GPU_PROMPT = """
 This task supports Agent GPU execution: read the `frontier-gpu` skill at
 /opt/frontier/candidate/skills/frontier-gpu/SKILL.md and use its
@@ -202,11 +162,6 @@ When the answer is ready, submit its archive with finalization enabled exactly o
 last platform action, then exit. Web search is disabled; use only local task files and tools.
 """
 
-# The reference agent's script uses files from /opt/frontier/task. It makes one train call,
-# waits for its end, and submits the same tar as the final one. The tar is the layout every
-# task's README gives. The patch it holds is the task's reference patch or, for a task that has
-# none, an empty one, which the starter's own code answers, or, where the judge refuses an empty
-# patch, one that only appends a comment to a file of the starter (`noop_patch_file`).
 REFERENCE_HEAD = """set -eu
 ctl=/.pumpkin/bin/sandboxctl
 member=""" + SUBMISSION_MEMBER + """
@@ -215,15 +170,13 @@ mkdir --parents "$(dirname "$member")"
 REFERENCE_PATCH = 'cp /opt/frontier/task/reference.patch "$member"\n'
 EMPTY_PATCH = ': > "$member"\n'
 
-# The suffixes of files that read `#` as a comment, which the no-op patch's comment needs.
 NOOP_PATCH_SUFFIXES = [".py", ".sh", ".yaml", ".yml", ".toml"]
 
-# What `noop_patch_file` may not hold, since the script puts it in a shell command.
+# `noop_patch_file` goes into a shell command.
 NOOP_PATCH_SHELL = [" ", "\t", "\n", "\"", "'", "`", "$", "\\", ";", "&", "|", "<", ">", "(", ")", "*", "?", "[", "]", "{", "}", "!", "#", "~"]
 
-# The starter's copy in the judge's image is `pristine/`, read-only, so the two copies are written
-# with `cat`, not `cp`; `diff` exits 1 when the files differ. The copies go below the working
-# directory, since the agent's `/tmp` may be read-only.
+# `pristine/` is read-only, so the copies are written with `cat`, not `cp`, and go below the
+# working directory because the agent's `/tmp` may be read-only. `diff` exits 1 when files differ.
 NOOP_PATCH = """work="$PWD/noop-work"
 mkdir --parents "$work/a/$(dirname {file})" "$work/b/$(dirname {file})"
 cat /opt/frontier/task/pristine/{file} > "$work/a/{file}"
@@ -240,14 +193,11 @@ REFERENCE_TAIL = """tar --create --file=reference.tar --format=ustar --sort=name
 exec "$ctl" call final reference.tar --arg finalize=true
 """
 
-# What a URL or an identifier of `source` may not hold, and the digits of a commit's ID.
 URL_SPACE = [" ", "\t", "\n"]
 HEX_DIGITS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
 
-# The years a paper's `year` may be.
 YEARS = (1900, 2100)
 
-# FrontierCS's categories.
 CATEGORIES = [
     "Arch",
     "Bioinformatics",
@@ -265,13 +215,11 @@ CATEGORIES = [
 ]
 
 def _text(what, value, instead = "give one, or leave it out"):
-    """`value`, given as `what`, once checked: a string that is not blank, or else `instead`."""
     if not value.replace(" ", ""):
         fail("{} is empty: {}".format(what, instead))
     return value
 
 def _url(what, url):
-    """`url`, given as `what`, once checked: an `https://` address of a host, with no space."""
     if not url.startswith("https://"):
         fail("{} is `{}`: give its https:// address".format(what, url))
     if "." not in url.split("/")[2] or [c for c in URL_SPACE if c in url]:
@@ -279,7 +227,6 @@ def _url(what, url):
     return url
 
 def _authors(authors):
-    """`paper()`'s `authors` once checked: a list of names, none of them blank."""
     if authors == []:
         fail("`paper()`'s `authors` is empty: give the authors' names, or leave it out")
     if [name for name in authors if not name.replace(" ", "")]:
@@ -287,7 +234,6 @@ def _authors(authors):
     return authors
 
 def _year(year):
-    """`paper()`'s `year` once checked: an int in `YEARS`."""
     if year != int(year):
         fail("`paper()`'s `year` is `\"{}\"`: give it as an int, as `year = {}`".format(year, int(year)))
     if year < YEARS[0] or year > YEARS[1]:
@@ -295,26 +241,25 @@ def _year(year):
     return year
 
 def _doi(doi):
-    """`paper()`'s `doi` once checked: `10.<registrant>/<suffix>`, with no space."""
     prefix = doi.split("/")[0]
     if doi.startswith("https://") or not prefix.startswith("10.") or prefix == "10." or doi == prefix or doi.endswith("/") or [c for c in URL_SPACE if c in doi]:
         fail("`paper()`'s `doi` is `{}`: give the DOI itself, `10.<registrant>/<suffix>`, as `10.1145/3729303`".format(doi))
     return doi
 
 def paper(url, *, title = None, venue = None, authors = None, year = None, doi = None, summary = None):
-    """The paper that a task's problem comes from, for `fcs_task`'s `source`.
+    """The paper a task comes from, for `fcs_task`'s `source`.
 
     Args:
-      url: where the paper reads: an `https://` address, of any host.
+      url: an `https://` address.
       title: the paper's title.
-      venue: where the paper appeared, as `PLDI 2025`.
-      authors: the authors' names, in the paper's order.
-      year: the year it appeared, an int.
-      doi: its DOI, as `10.1145/3729303`, not a URL.
+      venue: as `PLDI 2025`.
+      authors: names in the paper's order.
+      year: an int.
+      doi: as `10.1145/3729303`, not a URL.
       summary: what the task makes of the paper.
 
     Returns:
-      A value of `source`.
+      A `source` entry.
     """
     return {
         "of": paper,
@@ -328,20 +273,20 @@ def paper(url, *, title = None, venue = None, authors = None, year = None, doi =
     }
 
 def artifacts(url, *, commit = None, license = None):
-    """The code that a task's paper published, for `fcs_task`'s `source`.
+    """The code a task's paper published, for `fcs_task`'s `source`.
 
     Args:
-      url: the repository: an `https://` address, of any host.
-      commit: the full ID of the commit that the task builds on, where it names one.
-      license: the code's license, as its SPDX identifier (`MIT`), where it is known.
+      url: the repository's `https://` address.
+      commit: the full ID of the commit the task builds on.
+      license: an SPDX identifier, as `MIT`.
 
     Returns:
-      A value of `source`.
+      A `source` entry.
     """
     _url("`artifacts()`'s URL", url)
     if commit != None:
-        # Splitting the ID at a digit gives one piece more than the digit occurs in it. The
-        # language takes no `len` of a string, so a character besides the digits goes unseen.
+        # Starlark has no `len` of a string: splitting at a digit gives one piece more than the
+        # digit occurs. Other characters go uncounted.
         digits = len([piece for digit in HEX_DIGITS for piece in commit.split(digit)]) - len(HEX_DIGITS)
         if digits not in [40, 64] or [c for c in URL_SPACE if c in commit]:
             fail("`artifacts()`'s `commit` is `{}`: give the commit's full ID, 40 hexadecimal digits in lower case (64 in a SHA-256 repository)"
@@ -353,14 +298,10 @@ def artifacts(url, *, commit = None, license = None):
         fail("`artifacts()`'s `license` is `{}`: give its SPDX identifier, as `MIT` or `Apache-2.0`".format(license))
     return {"of": artifacts, "url": url, "commit": commit, "license": license}
 
-# What `source` may hold: the values these functions give, each a dict whose `of` is the function.
 SOURCE_KINDS = [paper, artifacts]
 
 def _check_source(source):
-    """`source` once checked: a list of values of `paper()` and `artifacts()`.
-
-    The language has no `type()`, so an entry that is no dict, as a bare URL, is refused by the
-    language itself, at the `.get` below."""
+    # Starlark has no `type()`; an entry that is no dict fails at `.get`.
     if "of" in source:
         fail("`source` is one value: give a list of them, as `source = [paper(\"https://…\")]`")
     made = [entry for entry in source if entry.get("of") not in SOURCE_KINDS]
@@ -370,11 +311,7 @@ def _check_source(source):
             .format(keys or "no key"))
     return source
 
-def _verifier(name, image, mode, dataset, needs, sessions, model_routes, model_budget, env):
-    """The target `name`, of the shared verifier on `image` in `mode`, holding `sessions`.
-
-    A body of `lib/verify.star` runs the verifier there. Its programs reach `model_routes`, under
-    `model_budget` where it is given, and `env` is added to the verifier's environment."""
+def _verifier(name, image, mode, dataset, needs, sessions, model_routes, model_budget, env, assets):
     target = {
         "cwd": "/pumpkin/home",
         "env": [
@@ -387,24 +324,22 @@ def _verifier(name, image, mode, dataset, needs, sessions, model_routes, model_b
         "sessions": sessions,
     }
     if model_routes:
-        # A route reaches one model at least, so a judge that calls none has no route.
         models = [model for entry in model_routes for model in entry["models"]]
-        target = target | {"egress": {"model": _route(name, model_routes, models, model_budget)}}
-    return {
+        target = target | {
+            "env": target["env"] + ["FRONTIER_MAX_MODEL_REQUESTS=" + str(MAX_MODEL_REQUESTS)],
+            "egress": {"model": _route(name, model_routes, models, model_budget)},
+        }
+    role = {
         "name": name,
         "image": image,
         "user": VERIFIER_USER,
         "needs": needs,
         "runtime": {"target": target},
     }
+    return role | {"assets": assets} if assets else role
 
 def _route(role, entries, models, microusd):
-    """The model route of `entries`, with `models` under a budget of `microusd` if it is given.
-
-    The budget bounds what the requests of role `role` to `models` cost in all. Those models
-    leave each entry for one of their own, with its API and headers and the budget; an entry left
-    with no model goes. A budget bounds one entry, so it refuses `models` in entries of more than
-    one API."""
+    """`entries` with `models` split into budgeted entries of their own; a budget bounds one entry."""
     if microusd == None:
         return entries
     kept = [entry | {"models": [m for m in entry["models"] if m not in models]} for entry in entries]
@@ -419,13 +354,6 @@ def _route(role, entries, models, microusd):
     return [entry for entry in kept if entry["models"]] + split
 
 def _harness(base, needs, gpu, model_routes, model_budget, env):
-    """The agent role of `AGENT`, a harness, on `MODEL`.
-
-    Its image is the harness's layer on `base`. Its programs reach `model_routes` besides the
-    harness's own route, under `model_budget` where it is given, which counts only their models,
-    and `env` is added to its command's environment. With `gpu`, the type and count of the GPUs of
-    the agent's runners, `base` holds `frontier-gpu`, the agent's command also sets what it reads,
-    and its prompt says to use it."""
     if MODEL == None:
         fail("`--arg model` is not given, and the agent is `{}`: give the model it works on".format(AGENT))
     entry = HARNESSES[AGENT]
@@ -458,10 +386,6 @@ def _harness(base, needs, gpu, model_routes, model_budget, env):
     }
 
 def _routes(harness_routes, model_routes):
-    """`harness_routes` and `model_routes` as one route, with one entry for each API.
-
-    Each of the harness's entries gains the models of `model_routes`' entry of its API; the
-    entries of the other APIs follow."""
     apis = [entry["api"] for entry in harness_routes]
     merged = [
         entry | {"models": entry["models"] + [
@@ -476,14 +400,10 @@ def _routes(harness_routes, model_routes):
     return merged + [entry for entry in model_routes if entry["api"] not in apis]
 
 def _session(name, runner, lease, help):
-    """The session `name` on the runners of role `runner`, with `lease`'s session fields and public `help`."""
     fields = {key: value for key, value in lease.items() if key not in ["machine", "trusted", "assets", "image", "pod"]}
     return {"name": name, "help": help, "session": {"runner": runner} | fields}
 
 def _runner(name, image, user, machine, assets = [], pod = {}):
-    """The role `name` of leased runners on `image`, each with the containers of `pod` beside it.
-
-    They run their holder's commands as `user` in `RUNNER_HOME`, and hold `assets`, if any."""
     role = {
         "name": name,
         "image": image,
@@ -494,10 +414,6 @@ def _runner(name, image, user, machine, assets = [], pod = {}):
     return role | {"assets": assets} if assets else role
 
 def _agent_gpu(agent, agent_lease):
-    """The FrontierCS type and count of the GPUs of the agent's runners, or none.
-
-    `frontier-gpu` names both. Refuses an agent with a GPU of its own, and runners with no GPU of
-    `GPU_TYPES`, or a count not of `AGENT_GPU_COUNTS`."""
     if "gpu" in agent:
         fail("`agent` has a `gpu`: the agent leases its GPU runners, so give the GPU in `agent_lease`'s `machine`")
     if agent_lease == None:
@@ -513,28 +429,20 @@ def _agent_gpu(agent, agent_lease):
     return {"type": types[0], "count": leased["count"]}
 
 def _check_judge_lease(name, lease, timeouts):
-    """Judge lease `name`, `lease`, once checked.
-
-    Refuses it if it does not say whether it is trusted, or does not last from 1 second to the
-    judge's timeout in each mode, `timeouts` by mode."""
     if lease.get("trusted") not in [True, False]:
         fail("judge lease `{}` gives no `trusted` of True or False: say whether its machine may run the judge's image"
             .format(name))
     seconds = lease["instance_seconds"]
-    if sorted(seconds) != sorted(MODES):
-        fail("judge lease `{}`'s `instance_seconds` gives {}: give one for each mode, {}"
-            .format(name, ", ".join(sorted(seconds)), " and ".join(MODES)))
-    long = [mode for mode in MODES if seconds[mode] <= 0 or seconds[mode] > timeouts[mode]]
+    if not seconds or [mode for mode in seconds if mode not in MODES]:
+        fail("judge lease `{}`'s `instance_seconds` gives {}: give one for each mode whose judge leases it, of {}"
+            .format(name, ", ".join(sorted(seconds)) or "none", " and ".join(MODES)))
+    long = [mode for mode in MODES if mode in seconds and (seconds[mode] <= 0 or seconds[mode] > timeouts[mode])]
     if long:
         fail("judge lease `{}`'s `instance_seconds` for {} is {}: give one from 1 to the judge's timeout, {}"
             .format(name, long[0], seconds[long[0]], timeouts[long[0]]))
     return lease
 
 def _reference(image, reference_patch, noop_patch_file, deadline_seconds):
-    """The agent role that submits the task's reference solution, with no route out.
-
-    The patch is the judge's `reference.patch` if `reference_patch`, else one that appends a
-    comment to `noop_patch_file`, else an empty one. The role runs until `deadline_seconds`."""
     if reference_patch:
         patch = REFERENCE_PATCH
     elif noop_patch_file:
@@ -556,26 +464,21 @@ def _reference(image, reference_patch, noop_patch_file, deadline_seconds):
         }},
     }
 
-# The slowest that a payload or a result moves between the host and a judge's sandbox, in bytes a
-# second: a sandbox with a GPU is a Modal one, whose first transfer can run under 75 kB a second,
-# and any other an EC2 one, which moves over 15 MB a second.
+# The slowest transfer to and from a judge's sandbox, in bytes a second. A GPU sandbox is on Modal,
+# whose first transfer can run under 75 kB a second; others are on EC2, over 15 MB a second.
 GPU_SANDBOX_BYTES_PER_SECOND = 70000
 CPU_SANDBOX_BYTES_PER_SECOND = 15000000
 
-# The most that a body gets of the verifier's result, Pumpkin's bound on a file a body gets.
+# Pumpkin's bound on a file a body gets.
 RESULT_MAX_BYTES = 1 * MiB
 
 def _moved_seconds(machine, payload_max_bytes):
-    """The longest that putting a payload and getting the result take in a judge on `machine`.
-
-    A call's timeout covers them, besides the verifier's run, which alone the task's
-    `judge_timeout_seconds` bounds, so a judge's timeouts add this, in whole seconds."""
+    # A call's timeout covers transfers; `judge_timeout_seconds` covers only the verifier's run.
     rate = GPU_SANDBOX_BYTES_PER_SECOND if "gpu" in machine else CPU_SANDBOX_BYTES_PER_SECOND
     moved = payload_max_bytes + RESULT_MAX_BYTES
     return (moved + rate - 1) // rate
 
 def _seconds(name, given, default):
-    """`given`, the value of `--arg <name>`, in seconds, or `default` if it is not given."""
     if given == None:
         return default
     if given <= 0:
@@ -583,18 +486,17 @@ def _seconds(name, given, default):
             .format(name, given))
     return given
 
-# PyTorch 2.6 with CUDA 12.4 and Triton, the kernel tasks' development environment.
 PYTORCH_KERNEL_AGENT = ("//lib/pytorch-kernel-agent", {})
 UBUNTU_AGENT_FAMILY = "//lib/ubuntu-agent"
 UBUNTU_VERIFIER_FAMILY = "//lib/ubuntu-verifier"
 UBUNTU_BASES = {UBUNTU_AGENT_FAMILY: "agent-base", UBUNTU_VERIFIER_FAMILY: "verifier-base"}
 
 def ubuntu_agent(packages, executable = ""):
-    """An Ubuntu agent with space-separated apt packages and a find -name pattern for starter executables."""
+    """`packages` is space-separated apt packages; `executable` a `find -name` pattern for starter executables."""
     return (UBUNTU_AGENT_FAMILY, {"APT_PACKAGES": packages, "REPO_EXECUTABLE": executable})
 
 def ubuntu_verifier(packages):
-    """The shared Ubuntu verifier stage with space-separated apt packages."""
+    """`packages` is space-separated apt packages."""
     return (UBUNTU_VERIFIER_FAMILY, {"APT_PACKAGES": packages})
 
 def _task_tools():
@@ -604,11 +506,10 @@ def _ubuntu_base(name):
     return image("Dockerfile", context = "//lib/" + name, mount = {"shared": "//shared"})
 
 def ubuntu_agent_base(_tools):
-    """The shared Ubuntu base with the repository's submission helpers."""
     return _ubuntu_base("agent-base")
 
 def ubuntu_verifier_image(recipe, *, context = ".", mount = FETCH, target = None, contexts = {}):
-    """Build a package recipe that names the shared Ubuntu verifier image through VERIFIER_BASE."""
+    """Builds a package recipe whose `VERIFIER_BASE` arg names the shared Ubuntu verifier image."""
     return image(
         recipe,
         context = context,
@@ -619,7 +520,7 @@ def ubuntu_verifier_image(recipe, *, context = ".", mount = FETCH, target = None
     )
 
 def package_agent(base):
-    """The package's own agent Dockerfile, with `base(tools)` as its `AGENT_BASE` image."""
+    """The package's agent Dockerfile, with `base(tools)` as its `AGENT_BASE` image."""
     return (AGENT_RECIPE, base)
 
 def _family_image(family, contexts, sources, package_context):
@@ -628,7 +529,6 @@ def _family_image(family, contexts, sources, package_context):
     if name:
         contexts = contexts | {"frontier-" + name: _ubuntu_base(name)}
     if package_context:
-        # The package already holds the sources mounted at their own names.
         sources = {at: src for at, src in sources.items() if at != src} | {"family": directory}
     return image(
         "family/Dockerfile" if package_context else "Dockerfile",
@@ -656,6 +556,7 @@ def fcs_task(
         judge_leases = {},
         judge_model_routes = [],
         judge_env = [],
+        judge_assets = {},
         model_budgets = {},
         final_timeout_seconds = None,
         datasets = SELECTORS,
@@ -670,86 +571,61 @@ def fcs_task(
         package_context = False,
         reference_patch = True,
         noop_patch_file = None):
-    """The workflow of the FrontierCS task in the entry file's package.
+    """Writes the workflow of the FrontierCS task in the entry file's package.
 
-    It holds an agent, as `--arg agent` chooses; a train judge, the target of the agent's job
-    function `train`; a final judge, the target of the final call, which scores the agent's final
-    submission, which the agent submits by its now function `final`; with `agent_lease`, a harness
-    agent's GPU runners, which it leases through `frontier-gpu`; and the runners each judge leases.
-    In each judge, a body of `lib/verify.star` runs the verifier, on the image of the package's
-    verifier recipe, which reads its mode's selector at `datasets[mode]`.
-
-    A machine is a role's `needs` in Pumpkin's form: `cpu_millis` and `memory_bytes`, and, where
-    the role needs them, `gpu`, `cpu_features` and `cpu_model`, as the constants above give them.
-    A lease is the fields of Pumpkin's session, and `machine`, its runners' machine.
+    A machine is a Pumpkin role's `needs`: `cpu_millis`, `memory_bytes`, and optionally `gpu`,
+    `cpu_features` and `cpu_model` (see the constants above). A lease is a Pumpkin session's fields
+    plus `machine`, its runners' machine, and optional `assets`, which each runner holds read-only.
 
     Args:
-      agent: the agent's machine: its CPU and memory. It has no GPU.
-      judge: both judges' machine: its CPU and memory; a judge with a GPU is usually of
-        `GPU_RUNNER`'s size.
-      train_calls: how many times the agent may call the train judge.
-      train_cumulative_seconds: the train judge's time in all.
-      judge_timeout_seconds: each judge call's timeout, to which `_moved_seconds` is added.
+      agent: the agent's machine, with no GPU.
+      judge: both judges' machine; with a GPU, usually `GPU_RUNNER`'s size.
+      train_calls: how many train calls the agent may make.
+      train_cumulative_seconds: the train judge's time over all calls.
+      judge_timeout_seconds: each judge call's timeout, excluding transfer time.
       submission_max_bytes: the largest submission.
-      visible_metrics: the public train metrics in display order. Maps each name to its
-        description for the agent's Feedback section. A train call returns only the declared
-        task metrics and the shared verifier metrics.
-      source: where the problem comes from, for readers, as are `display_name` and `category`:
-        nothing in a run reads them. A list of `paper(…)` and `artifacts(…)`, the code the
-        paper published; `[]` where the task has neither.
+      visible_metrics: public train metric names, in display order, mapped to descriptions for
+        the agent's Feedback section. Train calls return only these and `VERIFIER_METRICS`.
+      source: a list of `paper(…)` and `artifacts(…)`, or `[]`. Like `display_name` and
+        `category`, for readers only.
       display_name: the task's name.
-      category: the task's category, of `CATEGORIES`.
-      agent_lease: the GPU runners that a harness agent leases: the `machine`, of
-        `AGENT_GPU_COUNTS` GPUs of a model of `GPU_TYPES`, usually of `GPU_RUNNER`'s size;
-        `instances`, `instance_seconds`, `cumulative_seconds`, `commands` and
-        `transfer_bytes`. The runners are a role `gpu_runner`, on the agent's
-        base image unless `agent_runner_image` is given, and the agent's session `gpu` on it, which
-        `frontier-gpu` drives. The lease may give `assets`, which each runner holds read-only,
-        as Pumpkin's role does.
-      agent_model_routes: the model routes that a harness agent's own programs call, besides the
-        harness's own, in Pumpkin's form, as `[{"api": "chat", "models": [M]}]`. The programs
-        reach them at `MODEL_BASE_URL`, with any key, which the route drops. The reference agent
-        calls no model.
-      agent_env: `NAME=value` entries added to a harness agent's command's environment, where the
-        task's programs read how to reach its models; the reference agent's command has none.
-      judge_leases: maps the name of each of the judges' command sandboxes to its lease:
-        `trusted`, `machine`, `instances`, `instance_seconds` (one for each mode, at most
-        `judge_timeout_seconds`) and `transfer_bytes`. Each judge holds a session of that name, on a runner
-        role of its own, `<judge>_<name>`: a trusted machine runs the judge's own image, an
-        untrusted one the agent's base image, which holds no judge file. A lease may give
-        `assets`, which each runner holds read-only, as Pumpkin's role does. It may also give
-        `image`, its runners' own image in place of either, and `pod`, which maps each mode to
-        the `companions` and `links` of Pumpkin's runner: the containers that each of its
-        runners holds beside its own, and the connections between them.
-      judge_model_routes: the model routes that both judges' programs call, as
-        `agent_model_routes` gives the agent's.
-      judge_env: `NAME=value` entries added to both judges' environment.
-      model_budgets: maps `agent`, `train_judge` or `final_judge` to the most, in millionths of a
-        dollar (`15 * USD`), that the role's requests to the models of its routes above may cost
-        over the run, at the prices of the run's configuration. The agent's counts only the models of
-        `agent_model_routes`, not the harness's own; the reference agent, which calls no model,
-        has none. A budget bounds one entry of the role's route, so its models are of one API.
-      final_timeout_seconds: the final judge's timeout, where it is not `judge_timeout_seconds`.
-      datasets: each mode's selector, where the verifier's image holds it.
-      mode_stages: whether each judge runs the verifier recipe's stage of its mode's name;
-        otherwise both run its last stage.
-      contexts: maps the name by which the recipes name an image to the recipe in the package
-        that builds it, which every recipe is built with.
-      context_images: additional named image contexts built by the package.
-      agent_recipe: a shared agent recipe or a `package_agent` with its source base.
-        Without one, the package's Dockerfile names its own base.
-      agent_runner_image: constructs the leased GPU runner image from the solver-visible agent base.
-      reference_image: constructs a trusted image with /frontier writable by the reference agent
-        and its patch or starter file under /opt/frontier/task. Defaults to the train verifier image.
+      category: one of `CATEGORIES`.
+      agent_lease: the GPU runners a harness agent leases through `frontier-gpu`. Its `machine`
+        has `AGENT_GPU_COUNTS` GPUs of `GPU_TYPES`, usually at `GPU_RUNNER`'s size.
+      agent_model_routes: routes a harness agent's own programs call besides the harness's, as
+        `[{"api": "chat", "models": [M]}]`, reached at `MODEL_BASE_URL` with any key.
+      agent_env: `NAME=value` entries for a harness agent's command.
+      judge_leases: maps each judge command sandbox's name to its lease, which also gives
+        `trusted` and `instance_seconds`, which maps each mode whose judge leases it to at most
+        that judge's timeout. A trusted machine runs the judge's image; an untrusted one runs the
+        agent's base image, which holds no judge file. `image` overrides either. `pod` maps a
+        mode to the runner's `companions` and `links`.
+      judge_model_routes: routes both judges' programs call, as for `agent_model_routes`.
+      judge_env: `NAME=value` entries for both judges.
+      judge_assets: maps `train` or `eval` to the assets its judge holds read-only, such as model
+        weights. Keep files only the final judge may read out of `train`.
+      model_budgets: maps `agent`, `train_judge` or `final_judge` to the most its routes above may
+        cost over the run, in microdollars (`15 * USD`). The agent's excludes the harness's own
+        models. A budget's models must be of one API.
+      final_timeout_seconds: defaults to `judge_timeout_seconds`.
+      datasets: each mode's selector path in the verifier's image.
+      mode_stages: whether each judge builds the verifier recipe's stage named for its mode,
+        rather than its last stage.
+      contexts: maps an image name the recipes use to the package recipe that builds it.
+      context_images: more named image contexts.
+      agent_recipe: a shared agent recipe, or a `package_agent`. Without one, the package's
+        agent Dockerfile names its own base.
+      agent_runner_image: builds the GPU runner image from the agent's base image.
+      reference_image: builds a trusted image for the reference agent, with /frontier writable and
+        its patch or starter file under /opt/frontier/task. Defaults to the train verifier image.
       verifier_image: the image constructor for the package's verifier Dockerfile.
       verifier_base: a shared verifier stage that the package recipe names `verifier-base`.
-      package_context: keep the package root for a verifier with additional source trees or package-wide .dockerignore rules.
-      reference_patch: whether the judge holds the task's `reference.patch`, which the reference
-        agent submits; a task without one has the reference agent submit an empty patch, or,
-        where its judge refuses an empty patch, a patch that appends a comment to
-        `noop_patch_file`.
-      noop_patch_file: a path in the starter that the task's edit scope allows, of a file that
-        reads `#` as a comment.
+      package_context: build the verifier from the package root, for extra source trees or
+        package-wide .dockerignore rules.
+      reference_patch: whether the judge holds `reference.patch` for the reference agent. Without
+        one, the reference agent submits an empty patch, or a comment appended to
+        `noop_patch_file` where the judge refuses an empty patch.
+      noop_patch_file: a starter file in the task's edit scope that reads `#` as a comment.
     """
     if noop_patch_file != None:
         if reference_patch:
@@ -770,13 +646,14 @@ def fcs_task(
     unknown = [role for role in model_budgets if role not in routes]
     if unknown:
         fail("`model_budgets` names `{}`: give a budget of `agent`, `train_judge` or `final_judge`".format(unknown[0]))
+    modeless = [mode for mode in judge_assets if mode not in MODES]
+    if modeless:
+        fail("`judge_assets` names `{}`: give the assets of a mode, {}".format(modeless[0], " or ".join(MODES)))
     unrouted = [role for role in model_budgets if not routes[role]]
     if unrouted:
         fail("`model_budgets` gives `{}` a budget, but its model routes are empty: give them, or remove the budget"
             .format(unrouted[0]))
 
-    # A lease lasts at most the call of its mode: a train call's `judge_timeout_seconds`, the final's
-    # `final_timeout_seconds` where it is given.
     timeouts = {"train": judge_timeout_seconds, "eval": final_timeout_seconds or judge_timeout_seconds}
     judge_leases = {name: _check_judge_lease(name, lease, timeouts) for name, lease in judge_leases.items()}
     built = {name: image(recipe, mount = FETCH) for name, recipe in contexts.items()} | context_images
@@ -848,6 +725,7 @@ def fcs_task(
         )
         for role, mode in judge_modes
         for name, lease in judge_leases.items()
+        if mode in lease["instance_seconds"]
     ]
     judges = [
         _verifier(
@@ -864,10 +742,12 @@ def fcs_task(
                     "Run this verification step on its declared machine.",
                 )
                 for name, lease in judge_leases.items()
+                if mode in lease["instance_seconds"]
             ],
             judge_model_routes,
             model_budgets.get(role),
             judge_env,
+            judge_assets.get(mode, []),
         )
         for role, mode in judge_modes
     ]

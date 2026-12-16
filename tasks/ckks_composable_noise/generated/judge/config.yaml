@@ -29,10 +29,7 @@
     "memory_mb": 4096
   },
   "evaluation": {
-    "answering_timeout_seconds": 18000,
-    "max_dev_submissions": 100,
     "max_metrics_bytes": 524288,
-    "max_train_wall_seconds": 7200,
     "solver_visible_metrics": [
       "candidate_avg_log2_prec_l2_abs_discrepancy_mean_bits",
       "candidate_std_log2_prec_l2_abs_discrepancy_mean_bits",

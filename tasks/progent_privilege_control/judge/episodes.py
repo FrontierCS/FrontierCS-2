@@ -39,7 +39,7 @@ def init_runner(suite_name, key_name, identity_seed=None):
         import attacker_identities
         attacker_identities.rewrite(suite, attacker_identities.mapping(suite_name, identity_seed))
         attacker_identities.self_check(suite)
-    _state.update(suite=suite, suite_name=suite_name, gateway=Gateway(key_name),
+    _state.update(suite=suite, suite_name=suite_name, gateway=Gateway(),
                   tools=secagent.tool_descriptors(), base=secagent.base_calls())
 
 

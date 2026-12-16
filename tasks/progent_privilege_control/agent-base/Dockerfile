@@ -2,14 +2,9 @@ ARG AGENT_BASE
 FROM ${AGENT_BASE}
 
 ARG DEBIAN_FRONTEND=noninteractive
-# The task's Python environment, AgentDojo, Progent and the OpenAI client, in a venv of its own as
-# the source makes it, from the source's lock, each file pinned
-# by SHA-256 (`requirements.in` is the source's `repo/tools/requirements-lock.txt`;
-# `requirements.txt` is `uv pip compile --generate-hashes --no-deps` of it, which `pip` installs
-# under `--require-hashes`). The agent runs as uid 1000, the base image's `ubuntu`, which owns
-# /workspace. `/opt/progent/no-key` stands in for the key file the episode runner reads
-# (`repo/tools/harness/llm_gateway.py:48-55`): the model endpoint holds the key, and drops the
-# client's.
+# `requirements.txt` is `uv pip compile --generate-hashes --no-deps requirements.in`, which is the
+# source's `repo/tools/requirements-lock.txt`. `/opt/progent/no-key` stands in for the key file
+# the episode runner reads: the model endpoint holds the key and drops the client's.
 COPY agent-base/requirements.txt /opt/progent/requirements.txt
 RUN --mount=type=bind,source=fetch/apt_install.sh,target=/context/fetch/apt_install.sh \
     sh /context/fetch/apt_install.sh ca-certificates git libseccomp2 python3 python3-venv \
