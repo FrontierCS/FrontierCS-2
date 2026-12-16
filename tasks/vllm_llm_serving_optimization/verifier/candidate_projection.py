@@ -1,6 +1,5 @@
 """Project only CPU-owned C1 candidate failures through the existing scorer type."""
 from instance_manifest import expected_groups
-from reference_verdict import InstanceObservation
 
 
 def timed_case_failures(factory, group, *, variant='candidate'):

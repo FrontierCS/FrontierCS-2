@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
-import time
 from .scoring import QualificationError, TrustedEvaluationFailure, aggregate, failure_metrics, reward_ok
 from .execution_checks import validate_execution
 

@@ -411,7 +411,7 @@ def evaluate(tree: str) -> tuple[float, float, str, dict]:
         candidate_score, reference_score, public = _paired_scores(tree, suite)
         candidate_score = max(0.0, min(100.0, candidate_score))
         reference_score = max(0.0, min(100.0, reference_score))
-        tol = 1e-9 * max(1.0, abs(reference_score))
+        tol = 1e-9 * max(1.0, abs(reference_score))  # noqa: F841
         comparisons = public.pop("_comparisons")
         metrics = {
             "beats_reference": int(all(all(row.values()) for row in comparisons)),

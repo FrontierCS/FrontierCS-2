@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import math
 import struct
-from typing import Any, BinaryIO
+from typing import BinaryIO
 
 MAX_HEADER_BYTES = 1 << 20
 MAX_PAYLOAD_BYTES = 8 << 30

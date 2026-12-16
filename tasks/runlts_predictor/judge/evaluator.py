@@ -50,12 +50,10 @@ import tempfile
 import threading
 import time
 import yaml
-import contextlib
-import io
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from types import SimpleNamespace
-from source_policy import audit, InvalidSource, CAP_BITS, FIXED_BITS
+from source_policy import InvalidSource, CAP_BITS, FIXED_BITS
 import isolate  # the shared launcher, beside edit_scope in the Verifier base
 
 ROOT=Path(__file__).resolve().parent

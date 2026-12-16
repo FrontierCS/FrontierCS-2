@@ -296,7 +296,6 @@ def run_memory_instance(instance: dict[str, Any], *, client, settings: EvalSetti
     max_steps = int(getattr(settings, "memory_max_steps", DEFAULT_MAX_STEPS) or DEFAULT_MAX_STEPS)
     per_call: list[float] = []
     started = time.perf_counter()
-    final_text = ""
     decoded_any = False
     steps = 0
     while True:
@@ -323,7 +322,6 @@ def run_memory_instance(instance: dict[str, Any], *, client, settings: EvalSetti
             calls = decode_tool_calls(text)
         except Exception:
             # Not a tool call -> the model produced its final answer.
-            final_text = text
             return BfclResult(
                 instance_id=instance["id"], latency_seconds=(ended := time.perf_counter()) - started, started_monotonic=started, ended_monotonic=ended,
                 exit_status="ok", decoded_ok=True, output=text, per_call_seconds=per_call,
@@ -345,7 +343,6 @@ def run_memory_instance(instance: dict[str, Any], *, client, settings: EvalSetti
 
         steps += 1
         if steps >= max_steps:
-            final_text = text
             return BfclResult(
                 instance_id=instance["id"], latency_seconds=(ended := time.perf_counter()) - started, started_monotonic=started, ended_monotonic=ended,
                 exit_status="force_quit", decoded_ok=decoded_any, output=text, error="max_steps",

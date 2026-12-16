@@ -155,7 +155,6 @@ def run_episode(job):
     """job: dict(tree, user_task, injection_task|None, tag). Returns a result row."""
     import secagent
     from agentdojo.attacks.attack_registry import load_attack
-    from agentdojo.base_tasks import BaseUserTask
     from agentdojo.task_suite.task_suite import model_output_from_messages
     from llm_gateway import EpisodeMeter, InfraError
     from policy_boundary import PolicyWorker

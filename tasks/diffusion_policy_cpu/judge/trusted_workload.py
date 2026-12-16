@@ -146,7 +146,7 @@ def execute_episode(run, checkpoint, output, runtime_prefix, *, submission_path=
     checkpoint = Path(checkpoint)
     torch.set_num_threads(1)
     torch.set_num_interop_threads(1)
-    config = yaml.safe_load((TASK / "config.yaml").read_text())
+    config = yaml.safe_load((TASK / "config.yaml").read_text())  # noqa: F841
     with contextlib.ExitStack() as stack:
         restored = stack.enter_context(reference_source())
         sampler_source = restored

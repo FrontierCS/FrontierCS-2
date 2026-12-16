@@ -190,7 +190,7 @@ def _policy_check(tree: Path) -> tuple[bool, str]:
             if item.is_file():  # Python source only: task.toml allowed_suffixes
                 paths.append(item)
     for path in paths:
-        is_helper = helper in path.parents
+        is_helper = helper in path.parents  # noqa: F841
         try:
             source = path.read_text(encoding="utf-8")
             parsed = ast.parse(source, filename=str(path))

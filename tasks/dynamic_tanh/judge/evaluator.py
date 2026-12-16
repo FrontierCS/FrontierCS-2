@@ -23,7 +23,6 @@ from __future__ import annotations
 import collections, contextlib, hashlib, importlib.util, io, itertools, json, math, os, re, shutil, statistics, subprocess, sys, tempfile, types
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 import isolate  # noqa: E402  (/opt/frontier, on the import path by frontier.pth)
 
@@ -87,7 +86,7 @@ TIMED_OUTPUT_TOLERANCE = (1e-2, 1e-4)
 # site in fp16 in two forms (separate operations and one fused multiply-add),
 # and an fp32 gradient. The candidate must be near one of them, as near as they are
 # to each other:
-#   distance(candidate) <= floor + TIMED_GRADIENT_FACTOR * spread,
+#   distance(candidate) <= floor + TIMED_GRADIENT_FACTOR * spread,  # noqa: ERA001
 # where distance is the smallest ||candidate - trusted||_2 and spread the
 # largest ||trusted - trusted'||_2, both divided by ||fp32||_2, for all
 # parameters jointly and for each group of TIMED_GRADIENT_FLOORS. Three fp16

@@ -21,7 +21,7 @@ beats_reference = 1 iff every graph passes both (equality fails).
 The metric definitions before the task.toml migration are kept in the authoring records.
 """
 from __future__ import annotations
-import bisect, itertools, math, os, random, re, shutil, signal, statistics, subprocess, sys, tempfile, time
+import itertools, math, os, random, re, shutil, signal, statistics, subprocess, sys, tempfile, time
 from trusted_build import PRISTINE, build, clean_environment, make_owner_writable as _make_owner_writable
 from pathlib import Path
 import isolate  # the shared launcher, beside edit_scope in the Verifier base

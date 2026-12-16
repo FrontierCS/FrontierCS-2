@@ -33,9 +33,7 @@ import signal
 import shutil
 import statistics
 import subprocess
-import sys
 import tempfile
-import time
 
 import isolate  # the shared launcher, beside edit_scope in the Verifier base
 

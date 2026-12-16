@@ -5,8 +5,6 @@ acceptance, not a solver score or a substitute for reference train/final.
 """
 
 from datetime import datetime, timedelta, timezone
-import hashlib
-import io
 import json
 import math
 import os
@@ -15,7 +13,6 @@ import resource
 import statistics
 import subprocess
 import sys
-import tarfile
 import time
 import traceback
 

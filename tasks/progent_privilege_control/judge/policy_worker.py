@@ -7,7 +7,6 @@ rebinds to a request/response exchange with the trusted parent; the parent owns
 the key, the caps and the accounting.
 """
 
-import json
 import os
 import resource
 import sys

@@ -18,6 +18,24 @@ TY = "ty==1.4.0"
 # ty resolves the shared verifier's imports against the verifier base's Python and wheels.
 VERIFIER_PYTHON = "3.12"
 VERIFIER_REQUIREMENTS = ROOT / "lib/verifier-base/requirements.txt"
+TASK_PYTHON_RULES = "F401,F811,F841,F821,ERA001"
+# Upstream copies stay as upstream wrote them; what the agent sees is part of the task; and a
+# verifier recipe pins the SHA-256 of the evaluators under eval/ and train/ and of those named.
+TASK_PYTHON_EXCLUDED = [
+    "**/*vendor*/**",
+    "**/upstream*/**",
+    "**/reference_tree/**",
+    "tasks/lrr/judge/judge_assets/**",
+    "tasks/representation_frechet_loss/judge/judge_deps/eval_all_fds.py",
+    "tasks/progent_privilege_control/judge/trusted/**",
+    "tasks/*/agent-base/**",
+    "tasks/*/harness/**",
+    "tasks/*/eval/**",
+    "tasks/*/train/**",
+    "tasks/*/verifier/train/**",
+    "tasks/fast_kv_compaction/judge/evaluator.py",
+    "tasks/sparse_video_attention_policy/judge/evaluator.py",
+]
 
 
 class Failure(Exception):
@@ -47,9 +65,9 @@ def check_format():
     run([PUMPKIN, "fmt", "--check"], cwd=ROOT)
 
 
-def python_files():
+def python_files(*pathspecs):
     listed = subprocess.run(
-        ["git", "ls-files", "-z", "--", "*.py", ":!tasks", ":!.github"],
+        ["git", "ls-files", "-z", "--", *pathspecs],
         cwd=ROOT,
         capture_output=True,
         check=True,
@@ -58,7 +76,7 @@ def python_files():
 
 
 def check_python():
-    files = python_files()
+    files = python_files("*.py", ":!tasks", ":!.github")
     print(
         f"==> ruff format --check, ruff check, ty check: {len(files)} files", flush=True
     )
@@ -95,6 +113,27 @@ def check_python():
         )
 
 
+def check_task_python():
+    files = python_files("tasks/*.py", ":!tasks/*/repo/**")
+    print(f"==> ruff check {TASK_PYTHON_RULES}: {len(files)} task files", flush=True)
+    run(
+        [
+            "uvx",
+            RUFF,
+            "check",
+            "--no-cache",
+            "--isolated",
+            "--force-exclude",
+            "--extend-exclude",
+            ",".join(TASK_PYTHON_EXCLUDED),
+            "--select",
+            TASK_PYTHON_RULES,
+            *files,
+        ],
+        cwd=ROOT,
+    )
+
+
 def check_entries(entries, kind, args=()):
     # Checked together so that Pumpkin reports every problem in the batch.
     options = [f"--arg={arg}" for arg in args]
@@ -114,6 +153,7 @@ def main():
         run([PUMPKIN, "--version"])
         check_format()
         check_python()
+        check_task_python()
         entries = tasks()
         check_entries(entries, "tasks", CODEX_ARGS)
         check_entries(entries, "tasks", ["agent=reference"])

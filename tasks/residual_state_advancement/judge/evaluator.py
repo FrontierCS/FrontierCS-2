@@ -35,7 +35,6 @@ import io
 import json
 import math
 import os
-import re
 import shutil
 import statistics
 import subprocess

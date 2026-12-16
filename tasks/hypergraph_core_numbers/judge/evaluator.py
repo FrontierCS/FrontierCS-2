@@ -28,7 +28,7 @@ beats_reference = 1 iff all guards and executions are exact and every workload p
 The metric definitions before the task.toml migration are kept in the authoring records.
 """
 from __future__ import annotations
-import hashlib, heapq, json, math, os, re, shutil, statistics, struct, subprocess, sys, tempfile, time
+import hashlib, heapq, json, math, os, re, shutil, statistics, struct, subprocess, sys, tempfile
 from pathlib import Path
 TASK_DIR = Path(__file__).resolve().parent
 if str(TASK_DIR) not in sys.path:

@@ -15,7 +15,6 @@ os.environ.update(CUDA_VISIBLE_DEVICES="", WANDB_MODE="disabled", SDL_VIDEODRIVE
 
 
 def main(request_path):
-    import yaml
     from task_guards import InvalidSubmission, TaskIntegrityError  # noqa: F401
     from trusted_workload import execute_episode, write_json
     request = json.loads(Path(request_path).read_text())

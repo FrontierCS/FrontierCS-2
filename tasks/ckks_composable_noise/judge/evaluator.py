@@ -391,9 +391,9 @@ def summarize(candidate, reference, names, evidence):
     complete=set(candidate)==set(reference)==set(names)
     if complete:
         result=compare(candidate,reference,list(names),calibration,mode=mode,pairs=pairs(),development=DEV_FEEDBACK)
-        score=result.pop('score');refscore=result['reference_score']
+        score=result.pop('score');refscore=result['reference_score']  # noqa: F841
     else:
-        score=refscore=0.0
+        score=refscore=0.0  # noqa: F841
         result={'beats_reference':0,'margin':0.0,'reference_score':0.0,
                 'beat_spec_workload_passes':[{'workload':w,'metrics':{k:False for k in (*METRICS,TIME_METRIC)}} for w in names]}
     evidence.update(verification_mode=mode,workload_manifest=list(names),interleaved_pairs=pairs(),

@@ -1,16 +1,14 @@
 """Original receipt SSH allocations capture completed siblings before aggregate loss."""
 import hashlib
 import json
-from pathlib import Path
 import secrets
 import time
 
 import attestation
 from containment_policy import Boundary
-from pod import RemoteExecutionError, SidecarExecutionError
+from pod import RemoteExecutionError
 from scheduler_relay import CORRECTNESS_VIEW_SCHEMA
 from scheduler_stream import decode
-from cpu_swe_accuracy import TrustedCorrectnessError
 from cpu_reference_verdict import TrustedMeasurementError
 from sidecar_catalog import SCHEDULER, VARIANTS, check_name, instance_index
 from terminal_contract import terminal
@@ -121,7 +119,7 @@ def collect(relay, variant, requests, *, ids, timeout, name, parse, prefailed_id
             # ledger, signing and persistence defects remain outside this catch.
             try:
                 view = decode(metadata)
-            except (ValueError, KeyError, TypeError, RecursionError, UnicodeError) as error:
+            except (ValueError, KeyError, TypeError, RecursionError, UnicodeError):
                 # No trustworthy identity: leave its owned slot unresolved and
                 # continue consuming siblings. Never accept foreign bytes as pass.
                 continue
@@ -156,7 +154,7 @@ def collect(relay, variant, requests, *, ids, timeout, name, parse, prefailed_id
                     raise _CorrectnessBindingError('correctness receipt differs from its signed request-bound summary')
                 if summary is None and (body or 'execution_error' not in record):
                     raise _CorrectnessBindingError('failed correctness cursor cannot carry a successful body')
-            except (attestation.AttestationError, _CorrectnessBindingError, KeyError, TypeError, ValueError) as error:
+            except (attestation.AttestationError, _CorrectnessBindingError, KeyError, TypeError, ValueError):
                 continue
             slot = by_id[ident]
             if ident not in prefailed_ids:

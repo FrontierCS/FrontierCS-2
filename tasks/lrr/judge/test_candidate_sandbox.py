@@ -8,7 +8,6 @@ backend serves; the GPU runner builds userns (same boundary, tests/test_isolate.
 """
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import sys

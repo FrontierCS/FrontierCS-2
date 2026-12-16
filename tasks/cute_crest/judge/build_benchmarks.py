@@ -15,7 +15,6 @@ with --sources DIR the archives are read from DIR instead (same hashes).
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import shutil
 import sys

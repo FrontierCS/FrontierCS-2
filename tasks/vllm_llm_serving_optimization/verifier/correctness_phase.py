@@ -19,7 +19,7 @@ from cpu_batch_measurements import (project_complete_batch as trusted_project_co
                                     validate_trusted_timed_batch)
 from pod import SidecarExecutionError
 from cpu_reference_verdict import TrustedMeasurementError
-from cpu_swe_accuracy import (TrustedCorrectnessError, build_correctness_request,
+from cpu_swe_accuracy import (build_correctness_request,
                                   correctness_envelope, parse_test_receipt)
 from sidecar_catalog import VARIANTS, check_name, instance_index
 

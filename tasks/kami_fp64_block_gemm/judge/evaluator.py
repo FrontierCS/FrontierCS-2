@@ -53,7 +53,6 @@ from frontier_harness.adapter import (  # noqa: E402
 from frontier_harness.protocol import (  # noqa: E402
     ALPHA,
     BETA,
-    batch_count,
     memory_budget,
     protocol_manifest,
     scored_operation_count,
