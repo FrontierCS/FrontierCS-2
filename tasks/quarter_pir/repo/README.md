@@ -81,7 +81,12 @@ Any failed check in any experiment scores zero (seeds are fresh and private):
   ones, and neither message may exceed your longest measured one in that direction.
 - **Audit:** `PrimaryHint(j)` returns the canonical (tag, set parity) of any unconsumed primary hint;
   nothing is asked about backup hints or about hints a query has consumed.
-- **Memory:** the client process stays below 4 GiB resident.
+- **Response use:** after the last query the harness asks one more fresh index, one the provided
+  client does not hold in the clear, and changes every byte of the server's response before your
+  client sees it. Your client must not return that entry (another value, or failing, passes):
+  every retrieved entry has to come from the response.
+- **Memory:** the client process stays below 4 GiB resident, and client storage (see Workload)
+  below 512 MiB, half the graded database, at every reading.
 - **Server:** on replay `HandleQuery` returns exactly the verified response, leaves its inputs
   unchanged and follows the database.
 - **Goroutines** settle before any entry point (client, server, `ReduceRequest`) returns; running
@@ -92,9 +97,10 @@ Any failed check in any experiment scores zero (seeds are fresh and private):
 ## Workload
 
 Graded databases have 67,108,864 entries of 16 bytes (`frontier-run.sh` defaults to 65,536 for
-quick local checks). An experiment runs the full preprocessing, 1,000 measured queries at
-uniformly random distinct indices, and the additional queries, once with your package and once
-with the reference on identical seeds.
+quick local checks); entry `i` is the AES-128 encryption of `i` under the private seed. An
+experiment runs the full preprocessing, 1,000 measured queries at uniformly random distinct
+indices, and the additional queries, once with your package and once with the reference on
+identical seeds.
 
 | suite | experiments |
 |---|---|

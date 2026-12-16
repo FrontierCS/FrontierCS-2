@@ -89,12 +89,20 @@ func RandDBEntry(rng *rand.Rand) DBEntry {
 	return entry
 }
 
+// GenDBEntry is entry id of the database with this seed: the AES-128
+// encryption of id under the seed. A keyed PRF, so a client that streams the
+// database learns nothing that lets it compute an entry it did not keep.
 func GenDBEntry(key uint64, id uint64) DBEntry {
-	var entry DBEntry
-	for i := 0; i < DBEntryLength; i++ {
-		entry[i] = DefaultHash((key ^ id) + uint64(i))
-	}
-	return entry
+	// One allocation: whatever the assembly is given escapes.
+	s := new(struct {
+		secret, plain, cipher [16]byte
+		roundKeys             [11 * 4]uint32
+	})
+	binary.LittleEndian.PutUint64(s.secret[:], key)
+	binary.LittleEndian.PutUint64(s.plain[:], id)
+	expandKeyAsm(&s.secret[0], &s.roundKeys[0])
+	encryptAes128(&s.roundKeys[0], &s.cipher[0], &s.plain[0])
+	return DBEntry{binary.LittleEndian.Uint64(s.cipher[0:]), binary.LittleEndian.Uint64(s.cipher[8:])}
 }
 
 func ZeroEntry() DBEntry {

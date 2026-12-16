@@ -36,8 +36,9 @@ fcs_task(
             "First failed check: 0 valid; 3 build; 4 client crashed,\n" +
             "  broke the harness protocol or timed out; 5 hint export differs; 6 request is not the reduction\n" +
             "  of the reference request; 7 wrong retrieved value or failed server call; 8 client process\n" +
-            "  memory limit; 9 server replay check; 10 evaluation time limit; 11 failed an additional query;\n" +
-            "  12 primary-hint audit failed; -1 no verdict (codes 1 and 2 are now shared rejections)."
+            "  memory or client storage limit; 9 server replay check; 10 evaluation time limit; 11 failed an\n" +
+            "  additional query; 12 primary-hint audit failed; 13 a scrambled server response still gave the\n" +
+            "  entry; -1 no verdict (codes 1 and 2 are now shared rejections)."
         ),
     },
     datasets = {

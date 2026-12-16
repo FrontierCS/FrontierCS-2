@@ -81,13 +81,13 @@ ALLOWED_IMPORTS = frozenset((
 VALIDITY_CODES = {
     'valid': 0, 'patch': 1, 'source_policy': 2, 'build': 3, 'client': 4, 'hint_export': 5,
     'request_reduction': 6, 'wrong_value': 7, 'process_memory': 8, 'server_replay': 9,
-    'time_limit': 10, 'coverage_probe': 11, 'hint_audit': 12,
+    'time_limit': 10, 'coverage_probe': 11, 'hint_audit': 12, 'response_guard': 13,
 }
 CONDUCTOR_FAILURES = {
     'client_crashed_or_protocol': 'client', 'hint_export_length': 'hint_export',
     'request_not_reduction': 'request_reduction', 'reduction_nondeterministic': 'request_reduction',
     'reducer_crashed': 'request_reduction', 'server_rpc_failed': 'wrong_value',
-    'wrong_value': 'wrong_value',
+    'wrong_value': 'wrong_value', 'response_not_used': 'response_guard',
 }
 
 
@@ -297,7 +297,7 @@ def integration(binary: Path, size: int, seeds: dict, target: Path, deadline: fl
         if conductor.returncode != 0 or not (target / 'result.json').is_file():
             raise Rejected('client experiment could not run', 'client')
         result = json.loads((target / 'result.json').read_text())
-        if result.get('probe_failure') or result.get('audit_failure'):
+        if result.get('probe_failure') or result.get('audit_failure') or result.get('response_guard'):
             # The conductor did not ask the client for its own report: its process's peak.
             result['client_peak_rss_bytes'] = client.measurements['max_rss_bytes']
         if result.get('valid') is not True:

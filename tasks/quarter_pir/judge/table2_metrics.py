@@ -28,6 +28,10 @@ STORAGE_JITTER_BYTES = 32768
 REFERENCE_VOLUME_GROWTH_BYTES = {65536: 83328, 67108864: 9461920}
 # Incidental safety limit on the client process, far above any honest design.
 PEAK_RSS_LIMIT_BYTES = 4 * 1024 * 1024 * 1024
+# Half the graded database (2^26 entries of 16 bytes). A client that keeps the
+# database needs no response, so it could tell the response guard (the query
+# after the planned budget) from the others and answer the rest from its copy.
+CLIENT_STORAGE_LIMIT_BYTES = 512 * 1024 * 1024
 SCORE_WEIGHTS = {'communication': 1 / 2, 'server': 1 / 8, 'preprocessing': 1 / 8, 'online': 1 / 8,
                  'storage': 1 / 8}
 INT_FIELDS = ('db_size', 'actual_queries', 'planned_queries', 'threads',
@@ -238,6 +242,8 @@ def validity_failure(candidate, reference):
         return 'hint_export_mismatch'
     if candidate['client_peak_rss_bytes'] > PEAK_RSS_LIMIT_BYTES:
         return 'process_memory_limit'
+    if storage_peak(candidate) > CLIENT_STORAGE_LIMIT_BYTES:
+        return 'client_storage_limit'
     return None
 
 

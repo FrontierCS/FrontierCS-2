@@ -119,6 +119,10 @@ type result struct {
 	AuditSHA256     string `json:"audit_sha256"`
 	AuditRecords    string `json:"audit_records_sha256"`
 	AuditNs         int64  `json:"audit_elapsed_ns"`
+	// Response guard, the last query: empty when the client answered its
+	// scrambled response, else the check that stopped it (the client may be
+	// gone, so its own report is not asked for).
+	ResponseGuard string `json:"response_guard"`
 }
 
 const requestLimit = 1 << 20
@@ -255,9 +259,11 @@ func main() {
 	// exchange is one complete online query: the reference request, its
 	// reduction, the client's request, the server round trip and the checked
 	// value. It returns the failed check, or "" with the carried messages and
-	// the three clocked intervals.
+	// the three clocked intervals. With scramble, every byte of the response
+	// the client gets is changed, and the check is that the value is not the
+	// entry.
 	var word [8]byte
-	exchange := func(x uint64) (failure string, entry record, intervals [3]int64) {
+	exchange := func(x uint64, scramble *rand.Rand) (failure string, entry record, intervals [3]int64) {
 		issued[x] = true
 		keys, offsets := generator.Query(x)
 		reference := refwire.EncodeRequest(params, keys, offsets)
@@ -294,8 +300,15 @@ func main() {
 			return "server_rpc_failed", entry, intervals
 		}
 
+		sent := response
+		if scramble != nil {
+			sent = make([]byte, len(response))
+			for i := range sent {
+				sent[i] = response[i] ^ byte(1+scramble.Intn(255))
+			}
+		}
 		begin = time.Now()
-		if frame.Write(toClient, 'A', response) != nil {
+		if frame.Write(toClient, 'A', sent) != nil {
 			return "client_crashed_or_protocol", entry, intervals
 		}
 		answer, ok := receive('V', 16)
@@ -304,7 +317,11 @@ func main() {
 		}
 		intervals[2] = time.Since(begin).Nanoseconds()
 		truth := util.GenDBEntry(settings.DBSeed, x)
-		if len(answer) != 16 || binary.LittleEndian.Uint64(answer[0:]) != truth[0] || binary.LittleEndian.Uint64(answer[8:]) != truth[1] {
+		correct := len(answer) == 16 && binary.LittleEndian.Uint64(answer[0:]) == truth[0] && binary.LittleEndian.Uint64(answer[8:]) == truth[1]
+		if scramble != nil && correct {
+			return "response_not_used", entry, intervals
+		}
+		if scramble == nil && !correct {
 			return "wrong_value", entry, intervals
 		}
 		return "", record{Request: reduced, Response: response, RefRequest: reference}, intervals
@@ -340,7 +357,7 @@ func main() {
 		for issued[x] {
 			x = queryRng.Uint64() % settings.Size
 		}
-		failure, entry, intervals := exchange(x)
+		failure, entry, intervals := exchange(x, nil)
 		if failure != "" {
 			finish(failure)
 		}
@@ -410,7 +427,7 @@ func main() {
 			if query.Volume != volume {
 				continue
 			}
-			failure, entry, intervals := exchange(query.X)
+			failure, entry, intervals := exchange(query.X, nil)
 			if generator.Last.X != query.X || (!query.Volume && generator.Last.HitSetId != query.Hit) {
 				outcome.ProbeMispredicted++
 			}
@@ -477,7 +494,32 @@ func main() {
 	}
 	outcome.ProbeNs = time.Since(probeStart).Nanoseconds()
 
+	// Response guard, untimed and last, since a client that uses the response
+	// is out of step afterwards. The index is fresh, in a chunk that still has
+	// a backup hint, and none of the entries a reference client holds in the
+	// clear (replacements and backup hints' programmed points), so only a
+	// client that ignores the response still returns the entry. Anything but
+	// the entry passes: another value, a crash, a failed reduction.
 	if outcome.ProbeFailure == "" && outcome.AuditFailure == "" {
+		scramble := rand.New(rand.NewSource(settings.ProbeSeed ^ 0x67756172))
+		x := uint64(0)
+		for held := true; held; {
+			x = scramble.Uint64() % settings.Size
+			chunk := x / params.ChunkSize
+			held = issued[x] || generator.BackupConsumed[chunk] >= generator.BackupPerGroup
+			for k := uint64(0); k < generator.BackupPerGroup && !held; k++ {
+				held = generator.ReplIndices[chunk*generator.BackupPerGroup+k] == x ||
+					chunk*params.ChunkSize+refwire.SetOffset(generator.LongKey, generator.BackupTag(chunk, k), chunk, params) == x
+			}
+		}
+		failure, _, _ := exchange(x, scramble)
+		if failure == "response_not_used" {
+			finish(failure)
+		}
+		outcome.ResponseGuard = failure
+	}
+
+	if outcome.ProbeFailure == "" && outcome.AuditFailure == "" && outcome.ResponseGuard == "" {
 		if frame.Write(toClient, 'E', nil) != nil {
 			finish("client_crashed_or_protocol")
 		}
