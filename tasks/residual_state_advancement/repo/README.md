@@ -154,14 +154,25 @@ Matching or running slower than the per-leaf baseline scores 0; 2x, 10x and 100x
 reference about 82 s on the train suite.
 
 **Beats the reference** when, on every one of the eight workloads, it has: median fit time
-(`elapsed_seconds`) strictly below the reference's median over the four repetitions; median time
-inside `_update_error` (`residual_update_seconds`, which includes one trusted full read of the updated target state
-per round, which must find the residuals updated where the next tree reads them: the sum
-of squared residuals must drop by `(2*lr - lr^2) * sum over leaves of g^2/h` to relative `1e-6`)
-strictly below the reference's (it counts only if `_update_error` runs once per tree through the
-fixed `train_one`, is not replaced on the class or instance at run time, and the read relation
-holds every fact row; otherwise the metric fails, without affecting the score); and RMSE within `1e-3` of the oracle on every repetition
-(`rmse_error`). Equality or a loss anywhere fails.
+(`elapsed_seconds`) strictly below the reference's median over the four repetitions; median
+residual update time (`residual_update_seconds`, below) strictly below the reference's; and RMSE
+within `1e-3` of the oracle on every repetition (`rmse_error`). Equality or a loss anywhere fails.
+
+`residual_update_seconds` is the time inside `_update_error` plus the residual work done for it
+earlier in the round:
+- Inside `_update_error`, it includes one trusted full read of the updated target state per round,
+  which must find the residuals updated where the next tree reads them: the sum of squared
+  residuals must drop by `(2*lr - lr^2) * sum over leaves of g^2/h` to relative `1e-6`.
+- It also includes the run time of every table write (`CREATE TABLE`, `INSERT`, `UPDATE`,
+  `DELETE`, `ALTER TABLE`) issued since the previous `_update_error` (or since the first tree
+  started) into a table that the state read by the next tree takes its values from, directly or
+  through other such writes. A table that only filters rows through an `IN` or `EXISTS` subquery
+  counts when it holds at least a tenth of the fact rows.
+- It counts only if `_update_error` runs once per tree through the fixed `train_one`, is not
+  replaced on the class or instance at run time, the read relation holds every fact row, and no
+  statement of another kind that writes (anything but `SELECT`, `EXPLAIN`, `DROP` or a
+  transaction statement) runs during a round. Otherwise the metric fails, without affecting the
+  score.
 
 ## Running locally
 

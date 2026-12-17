@@ -14,8 +14,10 @@ Metrics (one row per workload):
   elapsed_seconds          median complete-fit time, lower is better; passes when strictly
                            below the reference's median.
   residual_update_seconds  median time inside _update_error including one trusted full read
-                           of the updated target state per round, lower is better; passes when
-                           strictly below the reference's and the update clock is trusted.
+                           of the updated target state per round, plus the round's earlier
+                           table writes that the next tree's state derives from (benchmark.py
+                           _WriteAudit), lower is better; passes when strictly below the
+                           reference's and the update clock is trusted.
   rmse_error               |RMSE - oracle RMSE|; passes at <= 1e-3 on every repetition.
 beats_reference = 1 iff every metric passes on every workload (all validity gates, including
 the non-materialised-join rule, hold for every run).

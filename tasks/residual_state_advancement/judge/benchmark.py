@@ -13,6 +13,7 @@ import argparse
 import json
 import math
 import os
+import re
 import resource
 import sys
 import tempfile
@@ -75,6 +76,246 @@ class PolicyViolation(RuntimeError):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+# Residual-state lineage audit (see _WriteAudit). Statement kinds that write a table; kinds
+# that write nothing the next tree reads; and the join types whose other input only filters
+# the one it keeps (0: the first input is kept, 1: the second).
+_WRITE_KINDS = ("CREATE", "INSERT", "UPDATE", "DELETE", "ALTER")
+_PASSIVE_KINDS = ("SELECT", "EXPLAIN", "DROP", "TRANSACTION")
+_NON_TABLE_OBJECTS = ("VIEW", "MACRO", "FUNCTION", "SCHEMA", "SEQUENCE", "TYPE", "INDEX", "UNIQUE")
+_FILTER_JOINS = {"SEMI": 0, "ANTI": 0, "MARK": 0, "RIGHT_SEMI": 1, "RIGHT_ANTI": 1}
+_WORD = re.compile(r'"(?:[^"]|"")*"|[^\s.,;()"]+')
+_RELATION_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _words(sql: str) -> list[str]:
+    """DuckDB's tokens of sql without comments, quoted identifiers unquoted."""
+    words = []
+    tokens = duckdb.tokenize(sql)
+    for index, (start, kind) in enumerate(tokens):
+        if kind.name == "comment":
+            continue
+        end = tokens[index + 1][0] if index + 1 < len(tokens) else len(sql)
+        match = _WORD.match(sql[start:end])
+        word = match.group(0) if match else sql[start]
+        if len(word) > 1 and word[0] == word[-1] == '"':
+            word = word[1:-1].replace('""', '"')
+        words.append(word)
+    return words
+
+
+def _name_at(words: list[str], index: int) -> tuple[str | None, int]:
+    """Last part, lowercased, of the dotted name at words[index], and the index after it."""
+    while index + 2 < len(words) and words[index + 1] == ".":
+        index += 2
+    if index >= len(words):
+        return None, index
+    return words[index].lower(), index + 1
+
+
+def _write_target(kind: str, sql: str) -> tuple[str | None, str | None]:
+    """(table written, table renamed into it) by one write statement. ("", None): it writes
+    no table (a view, a macro, an index). (None, None): a shape this audit does not know."""
+    words = _words(sql)
+    upper = [word.upper() for word in words]
+    depth = 0
+    for at, word in enumerate(upper):
+        depth += (word == "(") - (word == ")")
+        if depth == 0 and word == kind:
+            break
+    else:
+        return None, None
+    at += 1
+
+    def take(*expected: str) -> bool:
+        nonlocal at
+        if tuple(upper[at:at + len(expected)]) == expected:
+            at += len(expected)
+            return True
+        return False
+
+    if kind == "CREATE":
+        take("OR", "REPLACE")
+        if not (take("TEMP") or take("TEMPORARY")):
+            take("PERSISTENT")
+        if not take("TABLE"):
+            return ("", None) if at < len(upper) and upper[at] in _NON_TABLE_OBJECTS else (None, None)
+        take("IF", "NOT", "EXISTS")
+    elif kind == "INSERT":
+        if not take("OR", "REPLACE"):
+            take("OR", "IGNORE")
+        if not take("INTO"):
+            return None, None
+    elif kind == "DELETE":
+        if not take("FROM"):
+            return None, None
+    elif kind == "ALTER":
+        if not take("TABLE"):
+            return ("", None) if at < len(upper) and upper[at] in _NON_TABLE_OBJECTS else (None, None)
+        take("IF", "EXISTS")
+        name, at = _name_at(words, at)
+        if name is not None and take("RENAME", "TO"):
+            return _name_at(words, at)[0], name
+        return name, None
+    return _name_at(words, at)[0], None
+
+
+def _plan_scans(plan) -> tuple[set[str], set[str]]:
+    """Base tables a physical plan scans: (value tables, filter tables). Filter tables are
+    the ones scanned only under the filtering input of a semi, anti or mark join (IN and
+    EXISTS subqueries), which decides which rows pass but supplies no values."""
+    values: set[str] = set()
+    filters: set[str] = set()
+    stack = [(node, False) for node in (plan if isinstance(plan, list) else [plan])]
+    while stack:
+        node, filtering = stack.pop()
+        if not isinstance(node, dict):
+            raise RuntimeError("unexpected plan shape")
+        info = node.get("extra_info") or {}
+        children = list(node.get("children") or [])
+        keep = None
+        if isinstance(info, dict):
+            if info.get("Table"):
+                (filters if filtering else values).add(_name_at(_words(str(info["Table"])), 0)[0] or "")
+            keep = _FILTER_JOINS.get(str(info.get("Join Type", "")).upper())
+        for index, child in enumerate(children):
+            stack.append((child, filtering or (keep is not None and len(children) >= 2 and index != keep)))
+    return values, filters - values
+
+
+class _WriteAudit:
+    """The connection under the trusted executor during the timed fit.
+
+    The update clock covers _update_error, but the state the next tree reads can also be
+    written before it, for example by residual UPDATEs applied while the tree grows, once the
+    leaves are known, which _update_error then only swaps in. So from the first tree on, every
+    table write (CREATE TABLE, INSERT, UPDATE, DELETE, ALTER TABLE) is recorded under the table
+    it writes, with the tables its values come from (_plan_scans of its plan) and, outside
+    _update_error (phase "growth"), how long it ran. lineage_seconds(relation), called after
+    each update, is the run time of the writes since the previous update (or since the first
+    tree started) into the tables the relation reads and, transitively, into the tables their
+    values were written from. A table read only on the filtering side of an IN or EXISTS
+    subquery is followed only if it is fact-scale (at least ``floor`` rows, the threshold of
+    the materialised-join guard, or no longer there): the supplied design filters its update
+    on the dimension-scale messages of this round's tree, while a precomputed per-row
+    membership is fact-scale. The records then start afresh. Other statement kinds that write
+    (anything but SELECT, plain EXPLAIN, DROP or a transaction statement) make the lineage
+    unknown. Before the first tree and after the fit, statements pass straight through.
+    The audit's own time is kept in ``seconds``, which the judge takes out of every clock.
+    """
+
+    __slots__ = ("_con", "floor", "phase", "records", "seconds", "unknown")
+
+    def __init__(self, con, floor: float):
+        self._con = con
+        self.floor = floor
+        self.phase: str | None = None
+        # table -> [growth-time write seconds, (value sources, filter sources) or None if unknown]
+        self.records: dict[str, list] = {}
+        self.seconds = 0.0
+        self.unknown = False
+
+    @property
+    def description(self):
+        return self._con.description
+
+    def fetchmany(self, size):
+        return self._con.fetchmany(size)
+
+    def _scans(self, sql: str) -> tuple[set[str], set[str]] | None:
+        try:
+            plan = self._con.execute("EXPLAIN (FORMAT JSON) " + sql).fetchall()[0][1]
+            return _plan_scans(json.loads(plan))
+        except Exception:
+            return None
+
+    def _rows(self, table: str) -> float:
+        """Rows of a table now; a table that no longer exists counts as fact-scale."""
+        try:
+            found = self._con.execute(
+                "SELECT max(estimated_size) FROM duckdb_tables() WHERE lower(table_name) = ?",
+                [table]).fetchone()[0]
+        except Exception:
+            found = None
+        return float("inf") if found is None else float(found)
+
+    def execute(self, sql):
+        if self.phase is None:
+            return self._con.execute(sql)
+        started = _CLOCK()
+        try:
+            statements = self._con.extract_statements(sql)
+        except Exception:
+            statements = []
+        if not statements:
+            self.seconds += _CLOCK() - started
+            self._con.execute(sql)
+            # It ran, yet the parser found no statement in it: what it wrote is unknown.
+            self.unknown = True
+            return self
+        for statement in statements:
+            text = sql if len(statements) == 1 else statement.query
+            kind = statement.type.name
+            target = renamed = sources = None
+            if kind in _WRITE_KINDS:
+                try:
+                    target, renamed = _write_target(kind, text)
+                except Exception:
+                    target = renamed = None
+                if target:
+                    sources = self._scans(text)
+            if target is None and (kind not in _PASSIVE_KINDS or (
+                    kind == "EXPLAIN" and any(word.upper() in ("ANALYZE", "ANALYSE") for word in _words(text)))):
+                self.unknown = True
+            ran = _CLOCK()
+            self.seconds += ran - started
+            self._con.execute(text)
+            started = _CLOCK()
+            if target:
+                self._record(target, renamed, sources, started - ran if self.phase == "growth" else 0.0)
+        self.seconds += _CLOCK() - started
+        return self
+
+    def _record(self, target, renamed, sources, seconds) -> None:
+        # Records only accumulate: a table replaced, dropped or renamed within the round
+        # keeps what was written under its name, so reusing a name can only add charges.
+        entry = self.records.setdefault(target, [0.0, (set(), set())])
+        moved = self.records.pop(renamed, None) if renamed not in (None, target) else None
+        for seconds_, sources_ in ([moved] if moved else []) + [[seconds, sources]]:
+            entry[0] += seconds_
+            entry[1] = None if entry[1] is None or sources_ is None else (
+                entry[1][0] | sources_[0], entry[1][1] | sources_[1])
+
+    def _lineage(self, relation: str) -> list[str] | None:
+        """Recorded tables behind relation, or None if one of them has unknown sources."""
+        if not _RELATION_NAME.fullmatch(str(relation)):
+            return None
+        scans = self._scans(f"SELECT * FROM {relation}")
+        if scans is None:
+            return None
+        pending = [(name, False) for name in scans[0]] + [(name, True) for name in scans[1]]
+        found: list[str] = []
+        while pending:
+            name, filtering = pending.pop()
+            record = self.records.get(name)
+            if name in found or record is None or (filtering and self._rows(name) < self.floor):
+                continue
+            found.append(name)
+            if record[1] is None:
+                return None
+            pending += [(source, False) for source in record[1][0]]
+            pending += [(source, True) for source in record[1][1]]
+        return found
+
+    def lineage_seconds(self, relation: str) -> float | None:
+        """Growth-time write seconds of this round behind relation; None if unknown."""
+        started = _CLOCK()
+        try:
+            found = None if self.unknown else self._lineage(relation)
+            return None if found is None else sum(self.records[name][0] for name in found)
+        finally:
+            self.seconds += _CLOCK() - started
 
 
 def _lookup(frame: pd.DataFrame, key: str, column: str) -> np.ndarray:
@@ -217,6 +458,9 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
 
     def audited_train_one(self, *args, **kwargs):
         audit["train_one"] += 1
+        if audit["train_one"] == 1:
+            # The audit starts with the first tree: what built the starting state is not an update.
+            writes.phase = "growth"
         return original_train_one(self, *args, **kwargs)
 
     def audited_build_tree(self, *args, **kwargs):
@@ -232,7 +476,8 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
     original_update_error = GradientBoosting._update_error
 
     judge = {"con": None, "fact_rows": 0, "fact_columns": 0, "sse": None, "consistent": True,
-             "violation": None, "guard_seconds": 0.0, "probe_seconds": 0.0, "widest": 0}
+             "violation": None, "guard_seconds": 0.0, "probe_seconds": 0.0, "widest": 0,
+             "growth_write_seconds": 0.0, "lineage_known": True}
 
     def _sse(relation: str, g_col: str, materialise: bool) -> tuple[float, int]:
         con_ = judge["con"]
@@ -319,14 +564,32 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
                 before, _ = _sse(relation, self.semi_ring.get_columns_name()[0], not _is_base_table(relation))
             except Exception:
                 before = float("nan")
+        audit_before = writes.seconds
+        writes.phase = "update"
         started_update = _CLOCK()
         try:
             state = original_update_error(self, *args, **kwargs)
+            writes.phase = None
+            # Writes since the previous update (or since the first tree started) into the state the
+            # next tree reads belong to the update: they are charged to it (see _WriteAudit).
+            try:
+                relation = (state if state is not None else self.cjt).target_relation
+                moved = writes.lineage_seconds(relation)
+            except Exception:
+                moved = None
+            if moved is None:
+                judge["lineage_known"] = False
+            else:
+                judge["growth_write_seconds"] += moved
+                update["seconds"] += moved
             started_probe = _CLOCK()
             _probe_state(self, state, leaf_nodes, rate, before)
             judge["probe_seconds"] += _CLOCK() - started_probe
         finally:
-            update["seconds"] += _CLOCK() - started_update
+            update["seconds"] += _CLOCK() - started_update - (writes.seconds - audit_before)
+            writes.records.clear()
+            writes.unknown = False
+            writes.phase = "growth"
         _check_relations()
         return state
 
@@ -345,7 +608,8 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
     judge["con"] = con
     judge["fact_rows"] = int(con.execute("SELECT count(*) FROM sales").fetchone()[0])
     judge["fact_columns"] = len(con.execute("SELECT * FROM sales LIMIT 0").description)
-    exe = DuckdbExecutor(con, debug=False)
+    writes = _WriteAudit(con, FACT_SCALE_FRACTION * judge["fact_rows"])
+    exe = DuckdbExecutor(writes, debug=False)
     guard = exe.conn
     dataset = JoinGraph(exe=exe)
     dataset.add_relation("sales", [], y="Y")
@@ -386,9 +650,11 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
         if guard.stats()["violation"]:
             raise PolicyViolation(guard.stats()["violation"]) from None
         raise
+    finally:
+        writes.phase = None
     _validate_fitted_model(model, estimators, 2**depth, audit)
     _check_relations()
-    elapsed = time.perf_counter() - started
+    elapsed = time.perf_counter() - started - writes.seconds
     if judge["violation"]:
         raise PolicyViolation(judge["violation"])
     usage = guard.stats()
@@ -409,6 +675,7 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
         and GradientBoosting.__dict__.get("_update_error") is timed_update_error
         and "_update_error" not in model.__dict__
         and judge["consistent"]
+        and judge["lineage_known"]
     )
 
     # The candidate cannot access the materialized oracle during timed fitting.
@@ -446,6 +713,9 @@ def run(tree: Path, fact_file: Path, rows: int, depth: int, estimators: int, lea
         "peak_rss_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0,
         "state_probe_seconds": judge["probe_seconds"],
         "state_consistent": judge["consistent"],
+        "growth_write_seconds": judge["growth_write_seconds"],
+        "state_lineage_known": judge["lineage_known"],
+        "write_audit_seconds": writes.seconds,
         "relation_guard_seconds": judge["guard_seconds"],
         "fact_scale_max_columns": judge["widest"],
         "fact_columns": judge["fact_columns"],
