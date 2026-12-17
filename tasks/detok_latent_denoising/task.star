@@ -1,6 +1,7 @@
 """Supply the l-DeTok tokenizer's latent corruption and masked-token behaviour for better, faster reconstructions."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
+load("//tasks/detok_latent_denoising/models.star", "MODEL_ASSETS")
 
 fcs_task(
     agent = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
@@ -11,8 +12,10 @@ fcs_task(
         "cumulative_seconds": 5400,
         "commands": 1024,
         "transfer_bytes": 8 * MiB,
+        "assets": MODEL_ASSETS,
     },
     judge = GPU_RUNNER | {"gpu": A100_80},
+    judge_assets = {"train": MODEL_ASSETS, "eval": MODEL_ASSETS},
     train_calls = 6,
     train_cumulative_seconds = 32400,
     judge_timeout_seconds = 5400,

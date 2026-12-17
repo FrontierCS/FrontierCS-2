@@ -1,6 +1,7 @@
 """Implement the trajectory sampler of an on-policy distillation trainer that teaches Stable Diffusion 3.5 to render text."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "artifacts", "fcs_task", "paper")
+load("//tasks/flow_opd/models.star", "MODEL_ASSETS")
 
 fcs_task(
     agent = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
@@ -11,8 +12,10 @@ fcs_task(
         "cumulative_seconds": 3000,
         "commands": 1024,
         "transfer_bytes": 512 * MiB,
+        "assets": MODEL_ASSETS,
     },
     judge = GPU_RUNNER | {"gpu": H100},
+    judge_assets = {"train": MODEL_ASSETS, "eval": MODEL_ASSETS},
     train_calls = 4,
     train_cumulative_seconds = 12000,
     judge_timeout_seconds = 3000,

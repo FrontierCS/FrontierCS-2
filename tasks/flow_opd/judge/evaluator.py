@@ -1,30 +1,4 @@
-"""GPU evaluator for flow_opd on the shared verifier.
-
-The shared verifier applies the patch with the task's edit-scope rules, runs check_tree (only the
-two computational bodies may change; UTF-8 files) and calls evaluate(tree): the starter (bundle
-pristine/, also the runtime adapter) with only the allowed files overlaid. Never replace the
-qualification error with a CPU/synthetic score.
-
-Each workload run (the unchanged shell launcher on the patched tree) executes in a fresh instance
-of the shared isolate launcher (/opt/frontier/isolate.py): it sees the tree, the runtime adapter,
-the transition guard, its run profile and corpus, the offline models and the GPU, and no other
-judge file or platform variable.
-
-Scoring. The retained launcher trains the student for 8 verified optimizer updates on the real
-single-OCR-teacher kl_only path and saves the endpoint EMA adapter; the trainer then ends. The
-judge's own sampler (pristine/frontier_evaluation.py: 40 deterministic Euler steps, guidance 4.5)
-then generates one 512x512 image per prompt-and-seed workload from that saved adapter, in a second
-fresh isolate instance whose tree is the starter, so no submitted code runs in the scored images.
-  raw_score = score_unbounded = 100 * mean ocr_reward over the scored suite (development in train,
-  final in eval); 0 if any required workload is missing or invalid.
-Metric (per workload, beat_spec_workload_passes):
-  ocr_reward  the scorer's normalized, capped Levenshtein OCR reward in [0, 1], higher is better;
-              passes if C > R (reference R < 1), or C >= R when R == 1 (ceiling).
-beats_reference = 1 iff the graded suite (train-grading in train, final in eval) is complete and
-every workload passes. reference_score is the frozen reference mean (x100), margin = score - it.
-Train metrics: dev_eval_reward_ocr, dev_verified_optimizer_updates. Qualification, runtime and
-missing-report faults raise TrustedEvaluationFailure (an unscored verification).
-"""
+"""GPU evaluator for flow_opd; never replace a qualification error with a CPU or synthetic score."""
 from __future__ import annotations
 import json
 import math
@@ -42,27 +16,22 @@ if str(TASK_DIR) not in sys.path:
 from judge.policy import SYMBOLS, check_surface
 from judge.scoring import QualificationError, TrustedEvaluationFailure
 
-# config.yaml (generated from task.toml) uses JSON syntax, a valid YAML subset.
+# config.yaml uses JSON syntax, a valid YAML subset.
 CONFIG = json.loads((TASK_DIR/'config.yaml').read_text())
-PRISTINE = TASK_DIR/'pristine'  # the starter repo the shared verifier applies the patch to
-# The runtime adapter (frontier_runtime.py and frontier_shim/, from the starter) and the judge's
-# transition guard are staged into each run's isolate instance as {in}/adapter/app and
-# {in}/judge: frontier_runtime.py finds the guard at parents[2]/judge/transition_checks.py.
+PRISTINE = TASK_DIR/'pristine'
+# Staged as {in}/judge, where the runtime adapter looks for the guard.
 JUDGE_INPUTS = {'transition_checks.py': TASK_DIR/'judge'/'transition_checks.py'}
 INSTANCE_ENTRY = TASK_DIR/'judge'/'instance_entry.py'
-# The judge's endpoint sampler, in the starter, and what it reads and writes in its instance.
 EVALUATION_ENTRY = 'frontier_evaluation.py'
 EVALUATION_REPORT = 'evaluation.json'
-ADAPTER = 'adapter_model.safetensors'     # judge/judge/instance_entry.py ADAPTER
-EVALUATION_REJECTED = 3                    # frontier_evaluation.py REJECTED
+ADAPTER = 'adapter_model.safetensors'
+EVALUATION_REJECTED = 3
 ENTRYPOINT = 'scripts/single_node/sd3_opd_example.sh'
-# The baked offline snapshots below FRONTIER_MODEL_ROOT (docker/*-gpu.Dockerfile base).
 MODEL_TARGETS = ('stable-diffusion-3.5-medium', 'SD3.5M-FlowGRPO-Text')
 
 
 # The exact private metric schema is part of the evaluator's public API.
 BEAT_METRICS = {"ocr_reward"}
-# The train metrics the Agent receives (task.toml [feedback]); judge/judge/scoring.py fills them.
 FEEDBACK_METRICS = ("dev_eval_reward_ocr", "dev_verified_optimizer_updates")
 
 
@@ -78,7 +47,6 @@ def checked_result(result):
     for row in rows:
         if set(row["metrics"]) != BEAT_METRICS or any(type(v) is not bool for v in row["metrics"].values()):
             raise QualificationError('Invalid OCR comparison audit.')
-    # aggregate() compares unrounded C_w > R_w, including strict failure on ties.
     expected = int(bool(rows) and all(row["metrics"]["ocr_reward"] for row in rows))
     if type(metrics["beats_reference"]) is not int or metrics["beats_reference"] != expected:
         raise QualificationError('Incorrect strict conjunction.')
@@ -90,7 +58,7 @@ def checked_result(result):
 
 
 def offline_model_root():
-    """Resolve only baked snapshots; never accept a remote model repository ID."""
+    """Never accept a remote model repository ID."""
     value = os.environ.get('FRONTIER_MODEL_ROOT')
     if not value or not Path(value).is_absolute():
         raise QualificationError('Offline model root is unavailable.')
@@ -106,8 +74,6 @@ def offline_model_root():
 
 
 def instance_inputs(output, profile_path):
-    """The read-only inputs of a run's instance, staged below the run's private output: the
-    adapter, the transition guard, the run profile and its corpus, the instance's first command."""
     staging = output/'instance-inputs'
     if staging.exists():
         shutil.rmtree(staging)
@@ -120,11 +86,9 @@ def instance_inputs(output, profile_path):
             'run-profile.json': profile_path, 'instance_entry.py': INSTANCE_ENTRY}
 
 
-# The run's isolate launcher: the GPU, the offline models (read in place), a private loopback,
-# AF_UNIX sockets and /dev/shm (DataLoader workers); its HOME holds the run's output
-# (checkpoints and full state), bounded by SANDBOX_DISK_BYTES. Memory is bounded by the runner.
+# Memory is bounded by the runner, not the sandbox.
 SANDBOX_DISK_BYTES = 128 << 30
-SANDBOX_OUTPUT_BYTES = 256 << 20   # stdout and stderr, each (the private runtime log)
+SANDBOX_OUTPUT_BYTES = 256 << 20
 
 
 def sandbox_options(model_root):
@@ -140,12 +104,6 @@ def sandbox_options(model_root):
 
 
 def launch_workload(tree, profile, output, deadline, model_root):
-    """Collect and execute the unchanged shell launcher on the patched real tree.
-
-    The run executes in a fresh isolate instance (judge/judge/shell_workload.py). The shim
-    supplies only offline/bounded runtime adaptation. Training still runs scripts/train_sd3.py
-    with the original single-OCR kl_only computation.
-    """
     import pytest
     from judge.shell_workload import ShellWorkloadPlugin, collection_context
 
@@ -162,7 +120,7 @@ def launch_workload(tree, profile, output, deadline, model_root):
         exit_code = pytest.main(
             ['-q', '-s', '-p', 'no:cacheprovider', 'scripts/single_node/sd3_opd_example.sh'],
             plugins=[workload])
-    if workload.infrastructure_error is not None:   # a boundary that could not be built
+    if workload.infrastructure_error is not None:
         raise TrustedEvaluationFailure('isolate_unavailable') from workload.infrastructure_error
     if exit_code == 0 and (workload.executions != 1 or workload.returncode != 0):
         raise RuntimeError('The original upstream entrypoint was not executed.')
@@ -180,15 +138,11 @@ def launch_workload(tree, profile, output, deadline, model_root):
 
 
 def result_adapter_sha256(output):
-    """The SHA-256 of the adapter that the training run reports it saved."""
     return json.loads((output/'progress.json').read_text()).get('endpoint_adapter_sha256')
 
 
 def judge_evaluation(profile_path, output, deadline, model_root):
-    """Generate and score the endpoint images with the judge's sampler on the run's saved EMA
-    adapter, in a fresh isolate instance whose tree is the starter (pristine/): the instance runs
-    the judge's frontier_evaluation.py and no submitted file. Returns the run report's endpoint
-    fields, or complete=False where the adapter itself cannot be evaluated."""
+    """Scores the saved adapter in an instance whose tree is the starter, so no submitted code runs."""
     import isolate
     adapter = output/ADAPTER
     if adapter.is_symlink() or not adapter.is_file():
@@ -231,8 +185,7 @@ def qualification():
                 'peak_gpu_memory_mb','measured_runner_seconds')
     if any(q.get(k) is None for k in required) or q.get('reference_repetitions',0)<1:
         raise QualificationError('Qualification evidence incomplete.')
-    # Baseline difficulty, solver evidence and control-memory profiling belong
-    # to release review; they cannot gate the reference runs that measure them.
+    # Baseline and solver evidence cannot gate the reference runs that measure them.
     if not q.get('development_quota_qualified'):
         raise QualificationError('Resource qualification incomplete.')
     if CONFIG['evaluation']['max_dev_submissions']<1:
@@ -250,9 +203,7 @@ def prepare():
 
 
 def check_tree(tree, pristine, changes):
-    """Shared-verifier hook: in the two retained modules only the bodies of
-    pipeline_with_logprob and sde_step_with_logprob may change (imports, decorators,
-    signatures and module-level wiring stay as they are), and every changed file is UTF-8."""
+    """Shared-verifier hook: only the two computational bodies may change; changed files are UTF-8."""
     tree, pristine = Path(tree), Path(pristine)
     undecodable = []
     for change in changes:
@@ -283,8 +234,6 @@ def evaluate(tree: str) -> tuple[float,float,str,dict]:
         model_root = offline_model_root()
         runs = run_evaluation(Path(tree), q, final=final,
                               deadline=deadline, model_root=model_root)
-        # The evaluator owns workload dispatch; the runner provides frozen run
-        # profiles and consumes the actual process results for private scoring.
         try:
             profile, output = next(runs)
             while True:

@@ -1,2 +1,0 @@
-# Exact public runtime assets recovered from the inherited dependency image.
-docker/dependency-base/assets/** filter=lfs diff=lfs merge=lfs -text

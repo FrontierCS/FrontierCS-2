@@ -1,11 +1,10 @@
 """Build RAGEN's multi-turn PPO training batches from a language-model agent's Sokoban interactions."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
+load("//tasks/ragen_multi_turn_rl/models.star", "MODEL_ASSETS")
 
-# The candidate machine's companion container `ctx`, which runs the submission's trajectory
-# construction (and the reference's) behind judge/ctx_rpc.py: the PPO process in the machine's
-# own container imports none of it, so the inference engine, its sampling and the run's
-# configuration stay the starter's. It has no GPU (Modal's companions have none).
+# Runs the submission's trajectory construction apart from the PPO process, so the inference
+# engine and the run's configuration stay the starter's. Modal's companions have no GPU.
 CTX = {
     "name": "ctx",
     "image": image("ctx/Dockerfile", context = ".", contexts = {"runtime": image("runtime/Dockerfile", context = ".", mount = {"fetch": "//fetch"})}),
@@ -22,6 +21,7 @@ fcs_task(
         "cumulative_seconds": 1800,
         "commands": 1024,
         "transfer_bytes": 8 * MiB,
+        "assets": MODEL_ASSETS,
     },
     judge = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
     judge_leases = {
@@ -31,6 +31,7 @@ fcs_task(
             "instances": 2,
             "instance_seconds": {"train": 1800, "eval": 1800},
             "transfer_bytes": 8 * MiB,
+            "assets": MODEL_ASSETS,
             "pod": {"train": {"companions": [CTX]}, "eval": {"companions": [CTX]}},
         },
     },

@@ -1,11 +1,4 @@
-"""Checks the models against the integrity manifest and unpacks PaddleOCR's archives.
-
-    check_models.py ROOT
-
-ROOT is the models' directory. Every file of ROOT/integrity-manifest.json must be there with its
-size and SHA-256; each archive of ROOT/ocr is then unpacked into ROOT/ocr, as the source's recipe
-does.
-"""
+"""check_models.py ROOT: checks PaddleOCR's archives against ROOT/integrity-manifest.json and unpacks them."""
 
 import hashlib
 import json
@@ -16,7 +9,9 @@ import tarfile
 root = pathlib.Path(sys.argv[1])
 manifest = json.loads((root / "integrity-manifest.json").read_text())
 assert manifest["complete"] and len(manifest["files"]) == 34
-for item in manifest["files"]:
+archives = [item for item in manifest["files"] if item["path"].startswith("ocr/")]
+assert len(archives) == 3
+for item in archives:
     path = root / item["path"]
     digest = hashlib.sha256()
     with path.open("rb") as source:

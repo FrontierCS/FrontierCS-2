@@ -1,0 +1,107 @@
+"""The two video models and the VGG16 weights that LPIPS loads."""
+
+def _files(revision, files):
+    """The files of an asset at one revision, each `(path, size, sha256)`."""
+    return [
+        {"path": path, "url": revision + path, "size": size, "sha256": "sha256:" + sha256}
+        for path, size, sha256 in files
+    ]
+
+MODEL_ASSETS = [
+    {
+        "path": "/opt/frontier/models/Wan2.1-T2V-14B-Diffusers",
+        "files": _files(
+            "https://huggingface.co/Wan-AI/Wan2.1-T2V-14B-Diffusers/resolve/38ec498cb3208fb688890f8cc7e94ede2cbd7f68/",
+            [
+                (".gitattributes", 2174, "691a307df82d34ed8794db7542199ccfbb0465ed21950c02ab8ff14891d47ea5"),
+                ("README.md", 18130, "a8371c257da24b53abca003c12ef4421fbd81eb9dfe7d3e49960016080beb51b"),
+                ("assets/comp_effic.png", 1793594, "b0e225caffb4b31295ad150f95ee852e4c3dde4a00ac8f79a2ff500f2ce26b8d"),
+                ("assets/data_for_diff_stage.jpg", 528268, "59aec08409f2d46b0e640e4e120dc7cca52c08c3de56d026602dbcff1ebf241a"),
+                ("assets/i2v_res.png", 891681, "6823b3206d8d0cb18d3b5b949dec1217f1178109ba11f14e977b67e1f7b8a248"),
+                ("assets/logo.png", 56322, "96cddc0f667293436d0b9f92a299b6346b65b231d38ee49719a33d46c91fe1e3"),
+                ("assets/t2v_res.jpg", 301030, "91db579092446be2a834bc67721a8e4346936f38c4edb912f459ca3e10f8f439"),
+                ("assets/vben_1.3b_vs_sota.png", 515765, "b7705db79f2e1428ec7a1e6fff8c4fbde062fb95bb233516ddbd04b20007c845"),
+                ("assets/vben_vs_sota.png", 1552119, "9a0e86ca85046d2675f97984b88b6e74df07bba8a62a31ab8a1aef50d4eda44e"),
+                ("assets/video_dit_arch.jpg", 643369, "195dceec6570289d8b01cc51d2e28a7786216f19de55b23978a52610d1646a66"),
+                ("assets/video_vae_res.jpg", 212586, "d8f9e7f7353848056a615c8ef35ab86ec22976bb46cb27405008b4089701945c"),
+                ("examples/i2v_input.JPG", 250628, "077e3d965090c9028c69c00931675f42e1acc815c6eb450ab291b3b72d211a8e"),
+                ("model_index.json", 400, "b8b28e022329acf975e027579a1d2dc3de44dba28f4c909b98a880fbf5b0de7d"),
+                ("scheduler/scheduler_config.json", 751, "3fed2abbd9bbc301a74db01947198057ec5049808910dccab320925bf27bea6e"),
+                ("text_encoder/config.json", 854, "4087b6192155a4643f6d29fd326c4610103130674011ef4d0a53f8bce5de967d"),
+                ("text_encoder/model-00001-of-00005.safetensors", 4972389712, "c0ef3a140898e228a3520c9adec60743d2e8e5b3d229651bb37f1a3921919f99"),
+                ("text_encoder/model-00002-of-00005.safetensors", 4899225672, "481c7b2b39771c44df6dd8d13ee12ed072d731b4a650bd092885d4d52db229ad"),
+                ("text_encoder/model-00003-of-00005.safetensors", 4966309504, "f93148bcc04052a169e1e49bfcf6125df6cf9bf243cb9c627da75266cf8e35c3"),
+                ("text_encoder/model-00004-of-00005.safetensors", 4999880704, "a451792c739c05bca4606190cc2dd16731411bac03b4cf6aacc5767321f857c9"),
+                ("text_encoder/model-00005-of-00005.safetensors", 2885866152, "7e76e18d224531b8197a46231cb53daf7f2f6ca707130252becf933026ac4eea"),
+                ("text_encoder/model.safetensors.index.json", 22476, "8af791f24a6447aa30c95786f40adf23d3c9df97470d2f36159c8f1113f120b4"),
+                ("tokenizer/special_tokens_map.json", 7079, "456b58fd240a06c743a7c2cf8008bec501240d68ebd1fc4018ea569505fea270"),
+                ("tokenizer/spiece.model", 4548313, "e3909a67b780650b35cf529ac782ad2b6b26e6d1f849d3fbb6a872905f452458"),
+                ("tokenizer/tokenizer.json", 16837459, "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef"),
+                ("tokenizer/tokenizer_config.json", 61758, "1d8d2a216bf8e70ac15b7ddcea566c4dd0433c024b39a58ca5e4c66bd78defbd"),
+                ("transformer/config.json", 466, "2992fe554957b20824172ebcb91070286fa4a35d94bd9a1c806cee136539719c"),
+                ("transformer/diffusion_pytorch_model-00001-of-00012.safetensors", 4863171808, "63eb07f03808d8ec9b6bfc1b4f4968d7d1253f2569fec18fae114b4530554181"),
+                ("transformer/diffusion_pytorch_model-00002-of-00012.safetensors", 4919594456, "8d24b40a5ea6bb21cdc0115128241ffeb44184b2419f4b1585af1573ed5c7839"),
+                ("transformer/diffusion_pytorch_model-00003-of-00012.safetensors", 4919465128, "7f550f93b3c36c13015dd551109ff63528251864c9513acc2e0a502807b8a91c"),
+                ("transformer/diffusion_pytorch_model-00004-of-00012.safetensors", 4919594536, "6a701d601e2cbe3da3515b24d59f56deb5ca2c973c778ff7911f579ec5b8ec11"),
+                ("transformer/diffusion_pytorch_model-00005-of-00012.safetensors", 4919465224, "7eb65433e529b975f84897f6572af1ae148d82e7fd0ee7c5f4191158736b104f"),
+                ("transformer/diffusion_pytorch_model-00006-of-00012.safetensors", 4919594552, "aae199dea0aeb96347e9af9e3cb90679c1c8c2f42c76ee3cead2ea240c909d07"),
+                ("transformer/diffusion_pytorch_model-00007-of-00012.safetensors", 4919465224, "53c24e663dece6ff0737b03e5cc670118998231877ba7bad29824ff0500589d4"),
+                ("transformer/diffusion_pytorch_model-00008-of-00012.safetensors", 4919594552, "333eaca9dce56bf3083bbab4630aa081b7c403a27ba94894a7756d631529fd9a"),
+                ("transformer/diffusion_pytorch_model-00009-of-00012.safetensors", 4919465224, "8af811e7ed2ab64a3f6d07827d1b975a9804b78d63c2b3989024bc1b67ac6e5d"),
+                ("transformer/diffusion_pytorch_model-00010-of-00012.safetensors", 4919594552, "e8b631e38f0ad21a63c631069658d4be4b55e0cb15e8f5848567482b5862ba63"),
+                ("transformer/diffusion_pytorch_model-00011-of-00012.safetensors", 4919465224, "21032fe150df6f3ac26780fb8ca38d05c4a9585a1b774ceadb5d42bc96ff1b27"),
+                ("transformer/diffusion_pytorch_model-00012-of-00012.safetensors", 3095607280, "7b36878bf76c01410c3be92e5239a10106dfdc932567553228879979e0ac903d"),
+                ("transformer/diffusion_pytorch_model.safetensors.index.json", 97307, "2cf9df7a3544a8b1f78cf1b7a32d5644ce33c215b4a91af3cf5da0ac17e9b2f4"),
+                ("vae/config.json", 724, "f0c1cc1d7decb5badc384f54691746a27a9aeff49f7ebca974e583389342d527"),
+                ("vae/diffusion_pytorch_model.safetensors", 507591892, "d6e524b3fffede1787a74e81b30976dce5400c4439ba64222168e607ed19e793"),
+            ],
+        ),
+    },
+    {
+        "path": "/opt/frontier/models/HunyuanVideo",
+        "files": _files(
+            "https://huggingface.co/tencent/HunyuanVideo/resolve/2a15b5574ee77888e51ae6f593b2ceed8ce813e5/",
+            [
+                ("LICENSE", 15302, "6ba8ea0dc1c464c9ab549b281be5d3afcab93c3308a6967d22240150d844c54d"),
+                ("Notice", 18975, "6f7d8a47d6a713f0a1f88841520a9f55b431c422a52d83962695883ae2fe8008"),
+                ("README.md", 17125, "da812a4662500e50055a9ce8636cf13f1f16e21b2640424451a56ac0e32498ff"),
+                ("model_index.json", 563, "34b794bc21967bdc0bdc56be8158f883272659c07d8cf89669b2d5b15adbf52c"),
+                ("scheduler/scheduler_config.json", 419, "f1d67f3728a1a54de830ccb3b5856308a3f2844bad5950c60523fe87d6bb2bbe"),
+                ("text_encoder/config.json", 766, "085cebf4169836dc4a521e5aa88fb2bfe742ddf7a5d56f93bab4e79e540da567"),
+                ("text_encoder/model-00001-of-00004.safetensors", 4977222384, "f5ad57d3eda300a3195bc9c0bb36ab76ebe88831f128e9851e63440aff4a6741"),
+                ("text_encoder/model-00002-of-00004.safetensors", 4999801992, "54accb98811931fca7598da4f7239b03b912eaa2bd5fe639f2da00923374f4a0"),
+                ("text_encoder/model-00003-of-00004.safetensors", 4915915480, "d67c77f57cab4c9bf7f4420c256aed684c8ac7b49c6ab72cff9924e9513db9f1"),
+                ("text_encoder/model-00004-of-00004.safetensors", 117465520, "c93f133c65ab1aeaa9ed1e998901a306636375b2f57fa53cd279241147a9a0e9"),
+                ("text_encoder/model.safetensors.index.json", 22152, "ab9a659309b52018d958a2de7b2301fa31f60faa702838a0263e385f29b9b3a8"),
+                ("text_encoder_2/config.json", 646, "2872d09ef8a7453db129a67a3e2d90e4dfa4de1febd0fcfa820ed006dceaff9a"),
+                ("text_encoder_2/model.safetensors", 246144152, "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd"),
+                ("tokenizer/special_tokens_map.json", 577, "e87284810dc7a4d9dbab5ea6b713b3e72a6a909006483760773fb129534b9fe0"),
+                ("tokenizer/tokenizer.json", 17210098, "d2c593db4aa75b17a42c1f74d7cc38e257eaeed222e6a52674c65544165dcbaa"),
+                ("tokenizer/tokenizer_config.json", 51729, "88d8723716a3368430f3a02fd4614c8368b9f87b28c0053fcbdd80b88888b0f7"),
+                ("tokenizer_2/merges.txt", 524619, "9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a"),
+                ("tokenizer_2/special_tokens_map.json", 588, "2cdb3b8331a60c92fc1e55a13e9fd61fd2293c5a51275fdcccd62b780052530e"),
+                ("tokenizer_2/tokenizer_config.json", 736, "39bae5313c2da6467866dee758e754d69f0e302a875027b142531cb9c51c7c28"),
+                ("tokenizer_2/vocab.json", 1059962, "e089ad92ba36837a0d31433e555c8f45fe601ab5c221d4f607ded32d9f7a4349"),
+                ("transformer/config.json", 510, "87e056fd4f2d59a5999fb172819ea322944b2c42b95623d875e6c8da8fe790fa"),
+                ("transformer/diffusion_pytorch_model-00001-of-00006.safetensors", 4987847512, "bdb957b35585ea74ae42ca92865a68fa1bf1ebc6c5b7e686a889e5c977dc24c7"),
+                ("transformer/diffusion_pytorch_model-00002-of-00006.safetensors", 4984233368, "f16c2fabff7b4d290613975ed5fd0853b72b09463078b0d496d29c79a884ca4d"),
+                ("transformer/diffusion_pytorch_model-00003-of-00006.safetensors", 4870899440, "65761c1b920d043b94cf1de1790cbd4871f3ea41182aa3b0ad6825249945bd6e"),
+                ("transformer/diffusion_pytorch_model-00004-of-00006.safetensors", 4946314504, "7f1c385ac8a924f42f1e26238ed96fcabcf05434d51a25af54252c09e64efaa0"),
+                ("transformer/diffusion_pytorch_model-00005-of-00006.safetensors", 4965170872, "d81f37cbee8d8fee160535d3f1f55fc9dc09741b38a3f8da3c6ae3487a11d350"),
+                ("transformer/diffusion_pytorch_model-00006-of-00006.safetensors", 887709824, "0b027bd330d575c3c6e20e8fc9c585f9075742f467de687772c80898436a88fe"),
+                ("transformer/diffusion_pytorch_model.safetensors.index.json", 133108, "99f9c26610498461f2e4f6fcb1f1432a6618771d8f405b66104aa0893fefaef1"),
+                ("vae/config.json", 718, "8dd1ef5ce49d2a56cdb5ea4c6553244320cd7185918463578c4c08a31f55e50a"),
+                ("vae/diffusion_pytorch_model.safetensors", 985943868, "7c68a6295f9034a88225fbafb1f3258291a08d57a1fdb938233fa57b1b8f4883"),
+            ],
+        ),
+    },
+    {
+        "path": "/opt/frontier/models/torch/hub/checkpoints",
+        "files": _files(
+            "https://download.pytorch.org/models/",
+            [
+                ("vgg16-397923af.pth", 553433881, "397923af8e79cdbb6a7127f12361acd7a2f83e06b05044ddf496e83de57a5bf0"),
+            ],
+        ),
+    },
+]

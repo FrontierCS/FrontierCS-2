@@ -1,6 +1,7 @@
 """Make IVF-PQ approximate nearest-neighbour search on one H100 faster than the naive search."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "fcs_task", "paper")
+load("//tasks/ivf_pq_gpu_kernel_optimization/data.star", "DATA_ASSETS")
 
 fcs_task(
     agent = {"cpu_millis": 4000, "memory_bytes": 8 * GiB},
@@ -11,8 +12,10 @@ fcs_task(
         "cumulative_seconds": 10800,
         "commands": 1024,
         "transfer_bytes": 64 * MiB,
+        "assets": DATA_ASSETS,
     },
     judge = GPU_RUNNER | {"gpu": H100},
+    judge_assets = {"train": DATA_ASSETS, "eval": DATA_ASSETS},
     train_calls = 25,
     train_cumulative_seconds = 10800,
     judge_timeout_seconds = 14400,

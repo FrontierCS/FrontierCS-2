@@ -1,6 +1,7 @@
 """Implement the latent-video sampler of NanoWM so predicted future frames match the recorded ones."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "fcs_task", "paper")
+load("//tasks/nano_world_model/models.star", "MODEL_ASSETS")
 
 fcs_task(
     agent = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
@@ -11,6 +12,7 @@ fcs_task(
         "cumulative_seconds": 1800,
         "commands": 1024,
         "transfer_bytes": 512 * MiB,
+        "assets": MODEL_ASSETS,
     },
     judge = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
     judge_leases = {
@@ -20,6 +22,7 @@ fcs_task(
             "instances": 1,
             "instance_seconds": {"train": 5700, "eval": 5700},
             "transfer_bytes": 512 * MiB,
+            "assets": MODEL_ASSETS,
         },
         "trusted": {
             "trusted": True,
@@ -27,6 +30,7 @@ fcs_task(
             "instances": 1,
             "instance_seconds": {"train": 1800, "eval": 1800},
             "transfer_bytes": 512 * MiB,
+            "assets": MODEL_ASSETS,
         },
     },
     train_calls = 3,

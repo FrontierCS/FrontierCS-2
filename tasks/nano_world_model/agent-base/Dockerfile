@@ -1,8 +1,3 @@
-# The source's Agent GPU runner and its CPU image in one: the PyTorch 2.4.1 / CUDA 12.4 runtime with
-# the source's packages and the offline models, built once for this image and the verifier's
-# (`runtime/Dockerfile`): the toolchain that the starter's checks run with, in the agent's own box,
-# which has the GPU. It holds git, python3 and tar, which the submission tools need. The agent runs
-# as uid 1000, user `ubuntu` as in the shared agent base, which owns /workspace.
 FROM runtime
 
 USER root
@@ -13,14 +8,10 @@ RUN useradd --uid 1000 --user-group --no-create-home --home-dir /workspace --she
 LABEL org.opencontainers.image.title="FrontierCS2 task nano_world_model" \
       dev.frontier.problem-id="nano_world_model"
 
-# The wrapper that runs the statement's commands in the toolchain's environment, with the
-# environment it records now (`gpu/task_runtime.py`).
 COPY --chmod=0555 gpu/task_runtime.py /opt/frontier/task-runtime
 RUN /opt/frontier/runtime-python /opt/frontier/task-runtime --snapshot
 
-# The solver-visible tree, and nothing else: the evaluator, the reference and the final suite
-# are in the verifier's image only. The submission tools are linked from /frontier/task as in
-# the shared agent base.
+# Only the solver-visible tree: the evaluator, reference and final suite stay in the verifier's image.
 COPY --from=task-tools --chmod=0555 /agent/bin/make_submission.sh /agent/bin/prepare_workspace.sh /frontier/task/bin/
 COPY --from=task-tools --chmod=0444 /agent/bin/fcs2_submission.py /lib/edit_scope.py /frontier/task/bin/
 COPY --chmod=0444 generated/agent/submission-policy.json /frontier/task/bin/

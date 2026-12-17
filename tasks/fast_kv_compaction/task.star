@@ -1,6 +1,7 @@
 """Compact a long document's KV cache for Qwen3-4B so that questions are answered about as well, faster or smaller."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "artifacts", "fcs_task", "paper")
+load("//tasks/fast_kv_compaction/models.star", "MODEL_ASSETS")
 
 fcs_task(
     agent = {"cpu_millis": 4000, "memory_bytes": 16 * GiB},
@@ -11,6 +12,7 @@ fcs_task(
         "cumulative_seconds": 18000,
         "commands": 1024,
         "transfer_bytes": 512 * MiB,
+        "assets": MODEL_ASSETS,
     },
     judge = {"cpu_millis": 3000, "memory_bytes": 12 * GiB},
     judge_leases = {
@@ -20,6 +22,7 @@ fcs_task(
             "instances": 8,
             "instance_seconds": {"train": 3600, "eval": 4500},
             "transfer_bytes": 512 * MiB,
+            "assets": MODEL_ASSETS,
         },
     },
     train_calls = 8,

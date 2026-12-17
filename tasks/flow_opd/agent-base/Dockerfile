@@ -1,12 +1,7 @@
-# The source's offline runtime (`runtime/Dockerfile`): Debian 12 with Python 3.10, PyTorch 2.6,
-# Diffusers, PEFT and PaddleOCR, and SD3.5 Medium and the OCR teacher at /opt/frontier/models. It
-# already holds bash, git and tar, so the agent's image installs no package.
 FROM runtime
 
 USER root
-# The submission tools run the shared agent base's own `/usr/bin/python3`, which this base lacks:
-# its Python is the one at /usr/local/bin. The agent runs as uid 1000, user `ubuntu` as in the
-# shared agent base, which owns /workspace.
+# The submission tools run `/usr/bin/python3`; this base's Python is at /usr/local/bin.
 RUN ln --symbolic /usr/local/bin/python3 /usr/bin/python3 \
     && useradd --uid 1000 --user-group --no-create-home --home-dir /workspace --shell /bin/bash ubuntu \
     && install --directory --owner=1000 --group=1000 /workspace
@@ -14,9 +9,7 @@ RUN ln --symbolic /usr/local/bin/python3 /usr/bin/python3 \
 LABEL org.opencontainers.image.title="FrontierCS2 task flow_opd" \
       dev.frontier.problem-id="flow_opd"
 
-# The solver-visible tree, and nothing else: the evaluator, the reference, the workloads and the
-# corpora are in the verifier's image only. The submission tools are linked from /frontier/task
-# as in the shared agent base.
+# Only the solver-visible tree: the evaluator, reference, workloads and corpora stay in the verifier's image.
 COPY --from=task-tools --chmod=0555 /agent/bin/make_submission.sh /agent/bin/prepare_workspace.sh /frontier/task/bin/
 COPY --from=task-tools --chmod=0444 /agent/bin/fcs2_submission.py /lib/edit_scope.py /frontier/task/bin/
 COPY --chmod=a+rX,a-w generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json

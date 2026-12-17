@@ -2,6 +2,7 @@
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "fcs_task", "paper", "ubuntu_agent")
 load("//tasks/sparse_video_attention_policy/images.star", "gpu_runner_image", "gpu_verifier_image", "reference_image")
+load("//tasks/sparse_video_attention_policy/models.star", "MODEL_ASSETS")
 
 fcs_task(
     agent_recipe = ubuntu_agent("ca-certificates git python3 tar", executable = "*.sh"),
@@ -17,19 +18,16 @@ fcs_task(
         "cumulative_seconds": 54000,
         "commands": 1024,
         "transfer_bytes": 512 * MiB,
+        "assets": MODEL_ASSETS,
     },
-    # The judge runs on four H100s at once (`[gpu.verifier]`, `judge/evaluator.py`'s
-    # `EXPECTED_VERIFIER_GPUS`), one workload worker on each, so it has four GPU runners' CPUs
-    # and memory: a sandbox's memory is its hard limit, and the four workers' models exceed one
-    # runner's 64 GiB.
+    # One workload worker per H100; together their models exceed one runner's memory.
     judge = {
         "cpu_millis": 4 * GPU_RUNNER["cpu_millis"],
         "memory_bytes": 4 * GPU_RUNNER["memory_bytes"],
         "gpu": {"count": 4, "model": H100["model"]},
     },
-    # The evaluator reads its GPU count from `FRONTIER_VERIFIER_GPU_COUNT` (`judge/evaluator.py`,
-    # `_gpu_count`).
     judge_env = ["FRONTIER_VERIFIER_GPU_COUNT=4"],
+    judge_assets = {"train": MODEL_ASSETS, "eval": MODEL_ASSETS},
     train_calls = 25,
     train_cumulative_seconds = 225000,
     judge_timeout_seconds = 12600,

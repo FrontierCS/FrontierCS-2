@@ -1,11 +1,13 @@
 """Write the instruction policy that lets a fixed language model repair regular expressions that backtrack catastrophically."""
 
 load("//lib/fcs.star", "A100_80", "GPU_RUNNER", "artifacts", "fcs_task", "paper", "ubuntu_agent")
+load("//tasks/lrr/models.star", "MODEL_ASSETS")
 
 fcs_task(
     agent_recipe = ubuntu_agent("ca-certificates git python3 tar", executable = "*.sh"),
     agent = {"cpu_millis": 4000, "memory_bytes": 12 * GiB},
     judge = GPU_RUNNER | {"gpu": A100_80},
+    judge_assets = {"train": MODEL_ASSETS, "eval": MODEL_ASSETS},
     train_calls = 100,
     train_cumulative_seconds = 5400,
     judge_timeout_seconds = 3600,

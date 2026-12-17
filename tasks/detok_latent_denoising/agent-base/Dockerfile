@@ -1,16 +1,7 @@
-# The source's Agent GPU runner image: the runtime the judge's
-# image shares (`runtime/Dockerfile`: CUDA 12.4.1, Python 3.10, PyTorch 2.6, the task's hash-locked
-# packages and the public model assets), with the solver-visible tree. It holds git, python3 and
-# tar, which the submission tools need. The agent runs as uid 1000, which owns /workspace.
-
-# The starter under /frontier/task with its final modes. A mode change in a later layer would
-# store every file again, so the modes are set in a stage of their own, which the image copies in
-# one layer.
+# A mode change in a later layer would store every file again, so modes are set in this stage.
 FROM runtime AS starter
 USER root
-# The solver-visible tree, and nothing else: the evaluator, the reference and both suites are in
-# the verifier's image only. The submission tools are linked from /frontier/task as in the
-# shared agent base.
+# Only the solver-visible tree: the evaluator, reference and suites stay in the verifier's image.
 COPY --from=task-tools /agent/bin/ /lib/edit_scope.py /frontier/task/bin/
 COPY generated/agent/submission-policy.json /frontier/task/bin/submission-policy.json
 COPY --from=readme /README.md /frontier/task/README.md
@@ -32,8 +23,7 @@ RUN install --directory --owner=1000 --group=1000 /workspace \
 LABEL org.opencontainers.image.title="FrontierCS2 task detok_latent_denoising" \
       dev.frontier.problem-id="detok_latent_denoising"
 
-# A `COPY` of a directory takes its contents but not its own mode, so /frontier is copied to keep
-# /frontier/task's.
+# A `COPY` of a directory drops its own mode, so /frontier is copied to keep /frontier/task's.
 COPY --from=starter /frontier /frontier
 
 USER 1000:1000

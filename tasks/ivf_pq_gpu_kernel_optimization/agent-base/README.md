@@ -25,7 +25,7 @@ $G exec gpurunner_... -- bash /workspace/repo/frontier-bench.sh
 
 `frontier-build.sh` checks imports; `frontier-bench.sh [workload_id]` runs one public workload (default: the first).
 
-The runner image is the pinned PyTorch 2.6 / CUDA 12.4 image with h5py, the SIFT-128 data at `/data/sift.hdf5` and the public benchmark at `/opt/frontier/development`; the hidden workloads and the optimized reference are not on it.
+The runner image is the pinned PyTorch 2.6 / CUDA 12.4 image with h5py and the public benchmark at `/opt/frontier/development`, and the runner holds the SIFT-128 data at `/data/sift.hdf5`; the hidden workloads and the optimized reference are not on it.
 Your train calls run on the judge's H100 and report its metrics.
 
 {platform}

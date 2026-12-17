@@ -1,6 +1,7 @@
 """Make exact brute-force k-nearest-neighbour search on one H100 faster than the naive search."""
 
 load("//lib/fcs.star", "GPU_RUNNER", "H100", "PYTORCH_KERNEL_AGENT", "fcs_task", "paper")
+load("//tasks/knn_gpu_kernel_optimization/data.star", "DATA_ASSETS")
 
 fcs_task(
     agent_recipe = PYTORCH_KERNEL_AGENT,
@@ -14,6 +15,7 @@ fcs_task(
         "transfer_bytes": 64 * MiB,
     },
     judge = GPU_RUNNER | {"gpu": H100},
+    judge_assets = {"train": DATA_ASSETS, "eval": DATA_ASSETS},
     train_calls = 25,
     train_cumulative_seconds = 10800,
     judge_timeout_seconds = 5400,
