@@ -34,8 +34,8 @@ LABEL org.opencontainers.image.title="FrontierCS2 verifier dynamic_tanh" \
 # /pumpkin/out, and its scratch below /frontier, on the container's writable layer.
 RUN ln --symbolic /pumpkin/out /frontier/output
 
-# /opt/frontier goes on the interpreter's import path (frontier.pth), so the judge and every
-# worker it starts import isolate by name; the launchers are those of the shared verifier base.
+# /opt/frontier goes on the interpreter's import path (frontier.pth), so the judge imports
+# isolate by name; the launchers are those of the shared verifier base.
 COPY --from=task-tools /verifier/*.py /lib/edit_scope.py /lib/isolate.py \
     /lib/install_frontier_pth.py /opt/frontier/
 # The starter that the shared verifier overlays the submission on, and the judge applies its

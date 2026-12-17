@@ -34,10 +34,6 @@ RUN --mount=type=bind,from=task-tools,source=/verifier-permissions.sh,target=/ve
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
-# Both judges allow 0.1 s between the program's own timer line and the verifier's elapsed time:
-# isolate's launcher stamps the start when it wakes after the exec, late under host load, so a
-# short run can print a time longer than the stamped one (by 5 ms at worst in 500 runs).
-#
 # The held-out workloads, their correctness seed and the qualification record's final
 # reference score are for the final evaluation alone. The train judge's copies of
 # `evaluator.py`, `judge/workloads.py`, `judge/workload_manifest.json` and
@@ -47,9 +43,7 @@ WORKDIR /frontier
 FROM common AS judge-train
 COPY judge /judge
 COPY train/ /judge/
-RUN ! grep --recursive --quiet 'heldout-' /judge && ! grep --quiet '"split": "heldout"' /judge/judge/workload_manifest.json \
-    && sed --in-place '407s/^    if reported>elapsed:$/    if reported>elapsed+0.1:/' /judge/evaluator.py \
-    && grep --quiet --fixed-strings 'if reported>elapsed+0.1:' /judge/evaluator.py
+RUN ! grep --recursive --quiet 'heldout-' /judge && ! grep --quiet '"split": "heldout"' /judge/judge/workload_manifest.json
 
 # The train judge's image: the judge without the held-out workloads, the second correctness
 # seed or the qualification record.
@@ -57,9 +51,7 @@ FROM common AS train
 COPY --chmod=a+rX,a-w --from=judge-train /judge /opt/frontier/task
 USER 65532:65532
 
-# The final judge's image: the judge, with the timer allowance above.
+# The final judge's image: the judge.
 FROM common AS eval
 COPY --chmod=a+rX,a-w judge /opt/frontier/task
-RUN sed --in-place '407s/^    if reported>elapsed:$/    if reported>elapsed+0.1:/' /opt/frontier/task/evaluator.py \
-    && grep --quiet --fixed-strings 'if reported>elapsed+0.1:' /opt/frontier/task/evaluator.py
 USER 65532:65532

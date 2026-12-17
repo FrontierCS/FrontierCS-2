@@ -142,6 +142,15 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "build failed"):
             self.build("loader-specialization", snippet)
 
+    def test_the_compiler_cannot_read_judge_files(self):
+        # Both build where the compiler can read the judge's files.
+        reads = {"has_include": f'#if !__has_include("{E.TASK_DIR / "reference.patch"}")\n#error unreadable\n#endif\n',
+                 "incbin": f'asm(".pushsection .rodata\\n.incbin \\"{E.TASK_DIR / "reference.patch"}\\"\\n.popsection");\n'}
+        for name, snippet in reads.items():
+            with self.subTest(name):
+                with self.assertRaisesRegex(RuntimeError, "build failed"):
+                    self.build("judge-file-" + name, snippet)
+
 
 if __name__ == "__main__":
     unittest.main()

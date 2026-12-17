@@ -68,7 +68,7 @@ COPY --from=spectrum /opt/frontier/spectrum-cache-seed /opt/frontier/spectrum-ca
 FROM common AS judge-train
 COPY judge /judge
 COPY train/ /judge/
-RUN echo "d7babb8fd70eccea80b7e93126c00ca7058b9a29ac6a8b682ef9df9ca654cd70  /judge/evaluator.py" | sha256sum --check --strict -
+RUN echo "be103b64d81d6014b65348ad3c94b341ab7192f472c9d42be28b552e3d0ba489  /judge/evaluator.py" | sha256sum --check --strict -
 
 # The train judge's image: the judge with the final suite's seeds left out, and the Spectrum
 # benchmark built.

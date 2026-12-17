@@ -21,8 +21,9 @@ launch-surface rejection is a scored zero with its shared category. A fault of t
 
 The subtraction is sound only if no submitted code runs in the location-only mode: check_tree
 keeps the body inside its function (check_surface) and the built executable must keep the
-reference build's launch surface (elf_surface). Every executable built from a tree runs in a
-fresh shared isolate instance (native_cmake.run_native). The full prior specification is archived at
+reference build's launch surface (elf_surface). Every build of a tree, and every executable
+built from it, runs in a fresh shared isolate instance (native_cmake). The full prior
+specification is archived at
 docs/task-authoring/edlib_exact_alignment/provenance/beat_spec.json.
 """
 from contextlib import contextmanager, nullcontext
@@ -31,7 +32,7 @@ import json, math, os, re, shutil, statistics, tempfile, time
 import isolate  # the shared launcher, beside edit_scope in the Verifier base
 from core_measurement import build_core, parse_allocation, static_bytes, WRAPPED
 from elf_surface import ElfError, require_same_launch_surface
-from native_cmake import NativeExecutable, NativeError, build_cmake_entrypoint, run_bounded, run_native as sandbox_run
+from native_cmake import NativeExecutable, NativeError, build_cmake_entrypoint, build_program, run_native as sandbox_run
 import subprocess
 import yaml
 from judge.workloads import rows, materialize
@@ -151,9 +152,6 @@ def timing_failure_evidence(output, wid, lane, rep, stage, value):
 
 def load_qualification():
     return json.loads((ROOT/'qualification.json').read_text())
-
-def run(args,cwd,deadline):
-    return run_bounded(args,cwd,deadline,before_process=BEFORE_PROCESS,receipts=PROCESS_RECEIPTS)
 
 def run_native(args,deadline):
     """Every candidate/reference executable: a fresh isolate instance per process.
@@ -299,9 +297,10 @@ def check_surface(tree):
     s=(tree/SURFACE['path']).read_text()
     start,end=locate_body(s,SURFACE['prefix'],SURFACE['suffix'])
     body=s[start:end]
-    # Directives would reach outside the body; clock and asm are the timing screen. Files,
-    # environment, processes and state are isolate's to deny (run_native).
-    if re.search(r'^\s*(?:#|%:|\?\?=)',body,re.M) or re.search(r'\b(?:clock|asm)\s*\(',body):
+    # Directives would reach outside the body; clock calls and the asm keyword in any spelling
+    # (asm, __asm, __asm__), wherever it stands, are the timing screen. Files, environment,
+    # processes and state are isolate's to deny (native_cmake: every build and every run).
+    if re.search(r'^\s*(?:#|%:|\?\?=)',body,re.M) or re.search(r'\bclock\s*\(|\b(?:__)?asm(?:__)?\b',body):
         raise Invalid('reconstruction may not access environment, processes, files or timing','body_forbidden_construct')
     # The only editable text is one function body: nothing at namespace scope.
     if not body_stays_in_function(body): raise Invalid('only reconstruction body may change','body_scope')
@@ -319,8 +318,9 @@ def build(tree,deadline,sanitize=False):
     b=tree/('sanitized' if sanitize else 'build')
     aligner=build_cmake_entrypoint(tree,b,AUTHENTIC_ENTRYPOINT,'edlib-aligner',deadline,
         sanitize=sanitize,before_process=BEFORE_PROCESS,receipts=PROCESS_RECEIPTS)
-    probe=b/'bin/api-probe'
-    run(['c++','-std=c++14','-O3','-I',tree/'edlib/include',ROOT/'judge/api_probe.cpp',b/'lib/libedlib.a','-o',probe],tree,deadline)
+    probe=build_program(['c++','-std=c++14','-O3','-I','{in}/include','{in}/api_probe.cpp','{in}/libedlib.a','-o','{out}/program'],
+        {'include':tree/'edlib/include','api_probe.cpp':ROOT/'judge/api_probe.cpp','libedlib.a':b/'lib/libedlib.a'},
+        b/'bin/api-probe',deadline,before_process=BEFORE_PROCESS,receipts=PROCESS_RECEIPTS)
     return aligner,probe
 
 def equal(a,b,amb): return a==b or (amb and ('N'==a and b in 'ACGT' or 'N'==b and a in 'ACGT'))
@@ -404,7 +404,11 @@ def checked_duration(out,seconds,elapsed):
     if not math.isfinite(reported) or reported<=0:
         error=Invalid('invalid self-reported duration');error.cli_output=out;error.stage='positive_finite';error.value=reported
         raise error
-    if reported>elapsed:
+    # 0.1 s of allowance: isolate's launcher, which moves itself off the command's CPU, stamps
+    # the start when it wakes after the exec, and under host load that wake is late, so a short
+    # run can print a time longer than the stamped one (60 of 500 runs at 30 ms, by 5 ms at
+    # worst). The compared time is the verifier's.
+    if reported>elapsed+0.1:
         error=Invalid('self-reported duration exceeds verifier-measured elapsed time');error.cli_output=out;error.stage='external_bound';error.value=reported
         raise error
     return reported

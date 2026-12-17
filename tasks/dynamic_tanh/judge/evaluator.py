@@ -24,13 +24,13 @@ import collections, contextlib, hashlib, importlib.util, io, itertools, json, ma
 from contextlib import contextmanager
 from pathlib import Path
 
-import isolate  # noqa: E402  (/opt/frontier, on the import path by frontier.pth)
-
 TASK_DIR = Path(__file__).resolve().parent
+WORKER = Path(__file__).resolve()  # this file also runs the submission's model code (--worker)
 PRISTINE = TASK_DIR / "pristine"  # the starter repo; the shared verifier overlays the submission
 REFERENCE_PATCH = TASK_DIR / "reference.patch"
 ASSET_ROOT = TASK_DIR / "judge_assets" / "flower_photos"
 MANIFEST_PATH = ASSET_ROOT / "manifest.json"
+IMAGES = ASSET_ROOT / "images"
 CLASSES = ("daisy", "dandelion", "roses", "sunflowers", "tulips")
 EPOCHS, WARMUP_BLOCKS, TIMED_BLOCKS, SUBPROCESS_TIMEOUT = 2, 3, 11, 180
 # The training process runs under the shared isolate launcher (isolate.run): a copy of the tree,
@@ -41,6 +41,13 @@ EPOCHS, WARMUP_BLOCKS, TIMED_BLOCKS, SUBPROCESS_TIMEOUT = 2, 3, 11, 180
 # holds the run's checkpoints).
 TRAIN_OUTPUTS = (f"checkpoint-{EPOCHS - 1}.pth", "log.txt")
 TRAIN_OUTPUT_BYTES = 4 << 30
+# Everything else that runs submission code (the fresh-model checks, loading the trained models,
+# the timed blocks and their validation) runs in an isolate instance too, a worker that is this
+# file (--worker): one for the fresh-model checks and one per workload, each with a copy of the
+# tree and of the reference tree, the workloads' validation photographs and the two trained
+# checkpoints (read in place), the GPU, and nothing else of the judge. Its report comes back as
+# a declared output; the worker has no bound of its own beyond the judge's.
+WORKER_TIMEOUT = 1800
 # Batches per timed block: one block runs this many consecutive steps, so a block
 # is long enough that launch and scheduling jitter averages out (A100: one ViT-Base
 # step of batch 4-8 is about 20-28 ms and paired single-step blocks varied by ~5-10%).
@@ -119,9 +126,8 @@ TIMED_REPLAY_TOLERANCE = 1e-3
 
 # Process and harness introspection is screened by the shared verifier:
 # task.toml [submission] forbidden_content, over every changed file, comments included. The
-# training process runs under the shared isolate launcher (_train), but the fresh-model checks and the
-# timed blocks run the submitted module in this process, beside the reference, the oracle and
-# the CUDA timer, so the screen stays.
+# worker runs the submitted module in its own process, beside the reference, the oracle and the
+# CUDA timer, so the screen stays.
 
 @contextmanager
 def _training_argv(command):
@@ -248,16 +254,21 @@ def _check_global_optimizer_hooks():
 def _invalid(reason: str):
     return 0.0, 0.0, reason[:180], {}
 
-def _private_candidate_failure(error, stage):
+CAUSE_KINDS = ((type(None), "none"), (RuntimeError, "runtime_error"),
+               (ValueError, "value_error"), (TypeError, "type_error"),
+               (AssertionError, "assertion_error"), (ImportError, "import_error"),
+               (ModuleNotFoundError, "module_not_found"), (OSError, "os_error"),
+               (subprocess.TimeoutExpired, "subprocess_timeout"))
+
+def _cause_kind(error):
     # Fixed labels only: exception text, class names and process output can
     # contain submission-controlled data. Do not format or traverse the cause.
     cause = BaseException.__cause__.__get__(error)
-    kinds = ((type(None), "none"), (RuntimeError, "runtime_error"),
-             (ValueError, "value_error"), (TypeError, "type_error"),
-             (AssertionError, "assertion_error"), (ImportError, "import_error"),
-             (ModuleNotFoundError, "module_not_found"), (OSError, "os_error"),
-             (subprocess.TimeoutExpired, "subprocess_timeout"))
-    kind = next((label for cls, label in kinds if type(cause) is cls), "other")
+    return next((label for cls, label in CAUSE_KINDS if type(cause) is cls), "other")
+
+def _private_candidate_failure(error, stage):
+    # A failure the worker reported carries its cause's label (_worker_failure).
+    kind = vars(error).get("cause_kind") or _cause_kind(error)
     return {"schema": "dyt.private-candidate-failure/v1",
             "stage": stage if stage in ("semantic_validation", "model_workload") else "unknown",
             "cause_kind": kind}
@@ -355,8 +366,15 @@ def _new_model(name: str):
     from timm.models import create_model
     return create_model(name, pretrained=False, num_classes=len(CLASSES), global_pool="avg", drop_path_rate=0.0)
 
+def _val_name(workload):
+    """The name of a workload's validation photographs among the worker's inputs (_in_worker)."""
+    return f"val-{workload['id']}"
+
+def _val(inputs, workload):
+    return Path(inputs) / _val_name(workload)
+
 @_trusted_execution("trusted validation data loading failed")
-def _real_batch(workload, count=2):
+def _real_batch(root, count=2):
     import torch
     from PIL import Image
     from torchvision import transforms
@@ -364,7 +382,6 @@ def _real_batch(workload, count=2):
         transforms.CenterCrop(224), transforms.ToTensor(),
         transforms.Normalize((.485, .456, .406), (.229, .224, .225))])
     rows = []
-    root = ASSET_ROOT / "images" / workload["id"] / "val"
     for class_index, class_name in enumerate(CLASSES):
         for path in sorted((root / class_name).glob("*.jpg")):
             with Image.open(path) as image: rows.append((transform(image.convert("RGB")), class_index))
@@ -372,7 +389,7 @@ def _real_batch(workload, count=2):
                 return torch.stack([x[0] for x in rows]).cuda(), torch.tensor([x[1] for x in rows], device="cuda")
     raise RuntimeError("validation images are missing")
 
-def _validate_semantics(candidate_repo, reference_repo, workloads):
+def _validate_semantics(candidate_repo, reference_repo, workloads, inputs):
     import torch
     import torch.nn as nn
     coverage = {}
@@ -401,7 +418,7 @@ def _validate_semantics(candidate_repo, reference_repo, workloads):
         reference = reference.cuda().eval()
         with _candidate_execution():
             candidate = candidate.cuda().eval()
-        images, _ = _real_batch(next(x for x in workloads if x["model"] == model_name))
+        images, _ = _real_batch(_val(inputs, next(x for x in workloads if x["model"] == model_name)))
         ri, ci = images.detach().clone().requires_grad_(True), images.detach().clone().requires_grad_(True)
         ro = reference(ri)
         if not torch.isfinite(ro).all(): raise InfrastructureError("trusted reference output is nonfinite")
@@ -438,8 +455,7 @@ def _validate_semantics(candidate_repo, reference_repo, workloads):
         del reference, candidate, images, ri, ci; torch.cuda.empty_cache()
     return {"converted_sites": coverage}
 
-def _train_command(repo, workload, output, root=None):
-    root = ASSET_ROOT / "images" / workload["id"] if root is None else root
+def _train_command(repo, workload, output, root):
     # timm disables auto-augmentation for an empty policy string.
     return [f"{repo}/frontier-bench.sh", "--model", workload["model"], "--drop_path", "0",
         "--batch_size", str(workload["batch_size"]), "--epochs", str(EPOCHS), "--lr", "0.004",
@@ -452,7 +468,7 @@ def _train_command(repo, workload, output, root=None):
 
 def _train_options(repo, workload):
     """The isolate call of one training run: the command over the instance's own paths."""
-    images = ASSET_ROOT / "images" / workload["id"]
+    images = IMAGES / workload["id"]
     return {"argv": _train_command("{work}", workload, "{out}", "{in}"),
             "timeout_seconds": SUBPROCESS_TIMEOUT, "tree": repo,
             "inputs": {"train": images / "train", "val": images / "val"}, "outputs": TRAIN_OUTPUTS,
@@ -466,6 +482,7 @@ def _train(repo, workload, output):
     with _trusted_execution("training output workspace failed"):
         output.mkdir(parents=True, exist_ok=True)
         options = _train_options(repo, workload)
+    isolate = _isolate()
     try:
         result = isolate.run(**options)
     except isolate.IsolateError as error:
@@ -979,10 +996,10 @@ def _fresh_batch(pool, count, generator):
     return [(values.contiguous(), integers(len(CLASSES), count))]
 
 @_trusted_execution("trusted timed inputs failed")
-def _repeat_batches(workload, protocols=2):
+def _repeat_batches(workload, inputs, protocols=2):
     """Per protocol, TIMED_BATCHES new batches for every warmup and timed repeat, drawn before any timing."""
     import torch
-    pool, _ = _real_batch(workload, 2 * len(CLASSES))
+    pool, _ = _real_batch(_val(inputs, workload), 2 * len(CLASSES))
     # Seeded from the operating system for every workload: not reproducible by a submission.
     generator = torch.Generator(device=pool.device); generator.manual_seed(int.from_bytes(os.urandom(7), "big"))
     count = int(workload["batch_size"])
@@ -1155,31 +1172,123 @@ def _graph_reference(model, training_input=None, inference_input=None):
     return model
 
 def _run_workload(candidate_repo, reference_repo, root, workload):
-    import copy
     with _trusted_execution("trusted reference training failed"):
         ra, rl, rc = _train(reference_repo, workload, root / "reference_output")
     with _candidate_execution():
         ca, cl, cc = _train(candidate_repo, workload, root / "candidate_output")
+    row = _in_worker("workload", candidate_repo, reference_repo, [workload], {"reference": rc, "candidate": cc})
+    return {**row, "candidate_accuracy": ca, "reference_accuracy": ra, "candidate_loss": cl, "reference_loss": rl}
+
+def _measure_workload(candidate_repo, reference_repo, workload, inputs, checkpoints):
+    """In the worker: both trained models, paired and validated training and inference blocks."""
+    import copy
     with _trusted_execution("trusted reference checkpoint failed"):
-        reference = _load_trained_model(reference_repo, rc, workload, "ref_trained")
+        reference = _load_trained_model(reference_repo, checkpoints["reference"], workload, "ref_trained")
     with _trusted_execution("trusted oracle construction failed"):
         eager = copy.deepcopy(reference)
-    training_repeats, inference_repeats = _repeat_batches(workload)
+    training_repeats, inference_repeats = _repeat_batches(workload, inputs)
     # The reference's graphs are captured before the submission's model is loaded.
     with _trusted_execution("trusted reference graph setup failed"):
         reference = _graph_reference(reference, training_repeats[0][0][0], inference_repeats[0][0][0])
     with _candidate_execution():
-        candidate = _load_trained_model(candidate_repo, cc, workload, "cand_trained")
+        candidate = _load_trained_model(candidate_repo, checkpoints["candidate"], workload, "cand_trained")
     oracle = _oracle_model(eager, candidate); del eager
     with _trusted_execution("trusted optimizer construction failed"):
         factory = _task_optimizer(reference_repo)
     ct, rt, cs, rs, tv = _paired_latency(candidate, reference, oracle, training_repeats, factory)
     ci, ri, cis, ris, iv = _paired_inference_latency(candidate, reference, oracle, inference_repeats)
     return {"training_path_validation": tv, "inference_path_validation": iv,
-            "candidate_accuracy": ca, "reference_accuracy": ra, "candidate_latency": ct, "reference_latency": rt,
-            "candidate_loss": cl, "reference_loss": rl, "candidate_timing_samples": cs, "reference_timing_samples": rs,
+            "candidate_latency": ct, "reference_latency": rt,
+            "candidate_timing_samples": cs, "reference_timing_samples": rs,
             "candidate_inference_latency": ci, "reference_inference_latency": ri,
             "candidate_inference_samples": cis, "reference_inference_samples": ris}
+
+def _isolate():
+    """The shared isolate launcher. Imported on use: this file is also the worker, which runs
+    inside an instance, where the launcher is neither needed nor readable."""
+    import isolate
+    return isolate
+
+def _in_worker(stage, candidate, reference, workloads, checkpoints=None):
+    """One worker (_worker) of `stage` in a fresh isolate instance; returns its value, or raises the
+    candidate or trusted failure it reports. The worker runs submission code, so a worker that ends
+    without a well-formed report is a failure of the submission."""
+    isolate = _isolate()
+    checkpoints = {name: str(path) for name, path in (checkpoints or {}).items()}
+    request = json.dumps({"workloads": workloads, "checkpoints": checkpoints}).encode()
+    inputs = {"evaluator.py": WORKER, "reference": reference, "request.json": request,
+              **{_val_name(x): IMAGES / x["id"] / "val" for x in workloads}}
+    try:
+        result = isolate.run(
+            [os.path.realpath(sys.executable), "{in}/evaluator.py", "--worker", stage, "{in}", "{work}",
+             "{out}/report.json"],
+            timeout_seconds=WORKER_TIMEOUT, tree=candidate, inputs=inputs, outputs=["report.json"],
+            read_paths=list(checkpoints.values()),
+            env={"PYTHONDONTWRITEBYTECODE": "1", "PYTHONUNBUFFERED": "1"},
+            devices=["nvidia"], unix_sockets=True, dev_shm=True)
+    except isolate.IsolateError as error:
+        raise InfrastructureError("isolate launcher for the worker failed") from error
+    try:
+        report = json.loads(result.outputs.get("report.json") or b"null")
+    except ValueError:
+        report = None
+    if not result.ok or type(report) is not dict or len(report) != 1:
+        error = CandidateError(CANDIDATE_FAILURE_MESSAGE)
+        error.cause_kind = "subprocess_timeout" if result.timed_out else "other"
+        raise error
+    if "candidate" in report: raise _worker_failure(report["candidate"])
+    if "infrastructure" in report: raise InfrastructureError(f"worker: {str(report['infrastructure'])[:200]}")
+    if "value" not in report:
+        raise CandidateError(CANDIDATE_FAILURE_MESSAGE)
+    return report["value"]
+
+def _worker_failure(report):
+    """The candidate failure a worker reported, rebuilt from table keys only (what _failure_report
+    writes); anything else in the report is ignored."""
+    report = report if type(report) is dict else {}
+    timed = report.get("timed_path")
+    if report.get("optimizer") is True:
+        error = OptimizerRejection("the judge's optimizer was changed or hooked")
+    elif type(timed) is list and len(timed) == 2 and timed[0] in TIMED_PATH_PROTOCOLS and timed[1] in TIMED_PATH_QUANTITIES:
+        error = TimedPathRejection(timed[1], "timed-path validation failed")
+        error.protocol = timed[0]
+    else:
+        error = CandidateError(CANDIDATE_FAILURE_MESSAGE)
+    kind = report.get("cause_kind")
+    error.cause_kind = kind if kind in {label for _, label in CAUSE_KINDS} else "other"
+    return error
+
+def _failure_report(error):
+    """What the worker tells the judge of a candidate failure: table keys and a cause label."""
+    return {"optimizer": type(error) is OptimizerRejection, "timed_path": _timed_path_category(error),
+            "cause_kind": _cause_kind(error)}
+
+def _worker(stage, inputs, candidate, report):
+    """The worker: the stage's submission-facing work in this process, its outcome as JSON at `report`.
+
+    `inputs` holds this file, the reference tree, the request (the workloads and the checkpoints'
+    paths) and each workload's validation photographs; `candidate` is the instance's copy of the
+    tree. Candidate calls see the argv of the authentic training process.
+    """
+    global _CUDA_SENTINEL, _TRUSTED_OPTIMIZER
+    inputs, candidate = Path(inputs), Path(candidate)
+    try:
+        request = json.loads((inputs / "request.json").read_text())
+        workloads, reference = request["workloads"], inputs / "reference"
+        _CUDA_SENTINEL, _TRUSTED_OPTIMIZER = _cuda_sentinel(), _trusted_optimizer()
+        with _candidate_imports(candidate), _training_argv(_train_command(candidate, workloads[0], Path(report).parent, inputs)):
+            if stage == "semantics":
+                outcome = {"value": _validate_semantics(candidate, reference, workloads, inputs)}
+            else:
+                outcome = {"value": _measure_workload(candidate, reference, workloads[0], inputs, request["checkpoints"])}
+    except CandidateError as error:
+        outcome = {"candidate": _failure_report(error)}
+    except InfrastructureError as error:
+        outcome = {"infrastructure": str(error)}
+    except Exception:
+        outcome = {"infrastructure": "trusted task validation or execution failed"}
+    Path(report).write_text(json.dumps(outcome))
+    return 0
 
 # Continuous score: per workload 100 / (1 + (T / T*)^LATENCY_EXPONENT), the
 # mean over workloads. Equal latency scores 50 and there is no hard cap. Accuracy is not
@@ -1232,31 +1341,22 @@ def _runtime_receipt(torch):
 def evaluate(tree: str):
     """Shared-verifier contract: `tree` is the pristine starter with only the submission's
     allowed files overlaid (edit scope and the introspection screen already passed)."""
-    global _CUDA_SENTINEL, _TRUSTED_OPTIMIZER
     runtime = None
     candidate_stage = "unknown"
     try:
         _, workloads = _load_manifest(); suite = _selected_workloads(workloads)
         candidate = Path(tree)
-        try:
-            import torch
-            if not torch.cuda.is_available():
-                raise InfrastructureError("Verifier NVIDIA GPU is required")
-            runtime = _runtime_receipt(torch)
-            _CUDA_SENTINEL, _TRUSTED_OPTIMIZER = _cuda_sentinel(), _trusted_optimizer()
-            parent = Path(os.environ.get("FRONTIER_EVAL_SCRATCH", "/workspace")); parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix="dyt-eval-", dir=parent) as temporary, _candidate_imports(candidate):
-                root = Path(temporary); reference = _reference_tree(root)
-                candidate_stage = "semantic_validation"
-                with _training_argv(_train_command(candidate, suite[0], root / suite[0]["id"] / "candidate_output")):
-                    guards = _validate_semantics(candidate, reference, suite)
-                candidate_stage = "model_workload"
-                rows = []
-                for x in suite:
-                    with _training_argv(_train_command(candidate, x, root / x["id"] / "candidate_output")):
-                        rows.append(_run_workload(candidate, reference, root / x["id"], x))
-        finally:
-            _CUDA_SENTINEL = _TRUSTED_OPTIMIZER = None
+        import torch
+        if not torch.cuda.is_available():
+            raise InfrastructureError("Verifier NVIDIA GPU is required")
+        runtime = _runtime_receipt(torch)
+        parent = Path(os.environ.get("FRONTIER_EVAL_SCRATCH", "/workspace")); parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="dyt-eval-", dir=parent) as temporary:
+            root = Path(temporary); reference = _reference_tree(root)
+            candidate_stage = "semantic_validation"
+            guards = _in_worker("semantics", candidate, reference, suite)
+            candidate_stage = "model_workload"
+            rows = [_run_workload(candidate, reference, root / x["id"], x) for x in suite]
         result = _format_result(rows, suite, guards)
         result[3]["all_final_metrics"]["runtime"] = runtime
         return result
@@ -1284,6 +1384,7 @@ def prepare():
             "workload_count": len(workloads), "dataset_archive_sha256": manifest["source"]["sha256"]}
 
 def main(argv):
+    if len(argv) == 6 and argv[1] == "--worker" and argv[2] in ("semantics", "workload"): return _worker(*argv[2:])
     if len(argv) != 2: print("usage: evaluator.py TREE", file=sys.stderr); return 2
     score, unbounded, message, metrics = evaluate(argv[1])
     print(json.dumps({"score": score, "score_unbounded": unbounded, "message": message, "metrics": metrics}, sort_keys=True)); return 0

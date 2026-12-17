@@ -6,10 +6,11 @@ build Spectrum and the checkpoint-micro driver. Every Spectrum workload case run
 one-second runs (interleaved) and every suite seed one checkpoint-micro trace; each workload's
 quality combines throughput, create time, restore time and retained bytes, and Q is their
 geometric mean. unbounded = 100 * log10(Q_C / Q_B); raw_score = 100 * tanh(max(0, unbounded)
-/ 136). Any validity, build, correctness or timing gate failure scores 0. Every program
-built from the submitted header (the checkpoint-micro compile and runs, the Spectrum runs)
-executes under the shared isolate launcher: no judge files, no environment, no network, no new
-processes, no state that survives a run.
+/ 136). Any validity, build, correctness or timing gate failure scores 0. Every compile of the
+submitted header (the checkpoint-micro build, each Spectrum translation unit) runs under the
+shared isolate launcher, and so does every program built from it (the checkpoint-micro and
+Spectrum runs): no judge files, no environment, no network, no new processes in a run, no
+state that survives one.
 
 Metrics (one row per Spectrum workload and per checkpoint-micro seed: 4 in train, 6 in final):
   correctness                    every restore check passes.
@@ -43,6 +44,7 @@ if str(TASK_DIR) not in sys.path:
 import isolate  # the shared launcher, beside edit_scope in the Verifier base
 
 APP_DIR = TASK_DIR / "pristine"
+COMPILE_LAUNCHER = TASK_DIR / "confined_compile.py"
 EDITABLE = Path("lib/evmcow/execution_state.hpp")
 
 # Generated workloads from the authors' parsers. Final seeds are judge-only.
@@ -284,8 +286,17 @@ def _beat_decisions(suite: tuple[tuple[str, int], ...], samples: dict,
 
 def _build_variant(source: Path, header: bytes, destination: Path) -> None:
     (source / EDITABLE).write_bytes(header)
+    # Every compile runs in an isolate instance (confined_compile.py); make, ar and the linker,
+    # which only read the objects, run here.
+    launcher = ";".join([sys.executable, str(COMPILE_LAUNCHER), str(source)])
+    proc = _run_checked(["cmake", "-S", str(source), "-B", str(source / "build"),
+                         f"-DCMAKE_CXX_COMPILER_LAUNCHER={launcher}",
+                         f"-DCMAKE_C_COMPILER_LAUNCHER={launcher}"], timeout=600)
+    if proc.returncode:
+        raise ValueError("submitted Spectrum integration does not build")
     proc = _run_checked(["cmake", "--build", str(source / "build"), "--target", "bench",
-                         "-j", str(max(1, min(4, os.cpu_count() or 1)))], timeout=600)
+                         "-j", str(max(1, min(4, os.cpu_count() or 1)))], timeout=600,
+                        env={**os.environ, "PYTHONPATH": str(Path(isolate.__file__).parent)})
     if proc.returncode:
         raise ValueError("submitted Spectrum integration does not build")
     shutil.copy2(source / "build/bin/bench", destination)

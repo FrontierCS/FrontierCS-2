@@ -69,8 +69,11 @@ def resolve_cmake_entrypoint(
         if reply["kind"] != "codemodel" or reply["version"]["major"] != 2:
             raise CMakeEntrypointError("unsupported CMake codemodel version")
         model = _json(_file(reply_dir, reply["jsonFile"]))
-        if Path(model["paths"]["source"]).resolve() != source_dir or \
-                Path(model["paths"]["build"]).resolve() != build_dir:
+        # The build may have run on a copy of the source tree elsewhere (an isolate instance's),
+        # and the reply names that copy: its build directory must lie where build_dir does.
+        source_copy, build_copy = Path(model["paths"]["source"]), Path(model["paths"]["build"])
+        if not source_copy.is_absolute() or \
+                build_copy != source_copy / build_dir.relative_to(source_dir):
             raise CMakeEntrypointError("CMake reply belongs to a different source/build tree")
         configs = [c for c in model["configurations"] if c["name"] == configuration]
         if len(configs) != 1:

@@ -11,10 +11,11 @@ initializer the pristine file lacks, an ifunc, a start-up hook), is rejected aft
 compiled from the pristine headers in a translation unit of their own, with every symbol but
 main local, so the editable file cannot replace them; it is compiled with explicit
 instantiations of Compute and of the symmetric loader force-included, so an explicit
-specialization of those fails the build. The original ligra.h -> Compute -> KCore
-spine runs in fresh confined processes (the shared isolate: no judge access, a new private
-TMPDIR, no forks), so no state survives between repeats; every execution's cores are
-oracle-checked.
+specialization of those fails the build. The editable unit is compiled in an instance of the
+shared isolate that reads only a copy of the tree and the system headers, so an #include or
+.incbin of a judge file fails the build. The original ligra.h -> Compute -> KCore spine runs in
+fresh confined processes (the shared isolate: no judge access, a new private TMPDIR, no forks),
+so no state survives between repeats; every execution's cores are oracle-checked.
 
 Score: t = median over the active workloads of the candidate's seven-run median eight-thread
 runtime (seconds, verifier-timed); raw_score = score_unbounded = 100*exp(-t/0.25). Any failure
@@ -28,7 +29,7 @@ beats_reference = 1 iff all guards and executions are exact and every workload p
 The metric definitions before the task.toml migration are kept in the authoring records.
 """
 from __future__ import annotations
-import hashlib, heapq, json, math, os, re, shutil, statistics, struct, subprocess, sys, tempfile
+import hashlib, heapq, json, math, os, re, shlex, shutil, statistics, struct, subprocess, sys, tempfile
 from pathlib import Path
 TASK_DIR = Path(__file__).resolve().parent
 if str(TASK_DIR) not in sys.path:
@@ -195,23 +196,27 @@ def _driver(work):
         raise ReferenceVerificationError("the fixed driver did not build") from error
     return own
 
+def _compile_units(repo, sources):
+    """Each of `sources` ({name: text}) compiled with the prelude, side by side in one isolate
+    instance working on a copy of `repo`; {name: object bytes, or None if it did not build}."""
+    jobs="".join("{ "+shlex.join(_command(Path("{work}"),"{in}/"+name+".C","{tmp}/"+name+".o","-include","{in}/prelude.h"))
+                 +" >/dev/null 2>&1 && cp {tmp}/"+name+".o {out}/; } &\n" for name in sources)
+    result=isolate.run(["sh","-c",jobs+"wait\n"],tree=str(repo),timeout_seconds=90,
+                       inputs={"prelude.h":PRELUDE.encode(),**{name+".C":text.encode() for name,text in sources.items()}},
+                       outputs=[name+".o" for name in sources],output_bytes=64<<20)
+    if result.limit: raise RuntimeError("build failed")
+    return {name:result.outputs.get(name+".o") for name in sources}
+
 def _compile(repo, out, driver):
     text=_observed((Path(repo)/"apps/hyper/HyperKCore-Efficient.C").read_text())
     # Baseline: the pristine editable file (the KCore stub, no solver code),
     # observed and compiled with exactly the same flags and paths.
     baseline=_observed((PRISTINE/EDITABLE).read_text())
-    use=Path(out).with_suffix(".C"); use.write_text(text)
-    base=Path(out).with_name(Path(out).name+"-baseline.C"); base.write_text(baseline)
-    prelude=Path(out).with_name(Path(out).name+"-prelude.h"); prelude.write_text(PRELUDE)
-    obj=Path(out).with_suffix(".o"); bobj=base.with_suffix(".o"); linkmap=Path(out).with_suffix(".map")
-    jobs=[subprocess.Popen(_command(Path(repo),source,target,"-include",str(prelude)),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) for source,target in ((use,obj),(base,bobj))]
-    try:
-        codes=[job.wait(timeout=90) for job in jobs]
-    finally:
-        for job in jobs:
-            if job.poll() is None: job.kill(); job.wait()
-    if codes[0]: raise RuntimeError("build failed")
-    if codes[1]: raise RuntimeError("symbol inspection failed")
+    obj=Path(out).with_suffix(".o"); bobj=Path(out).with_name(Path(out).name+"-baseline.o"); linkmap=Path(out).with_suffix(".map")
+    objects=_compile_units(repo,{"candidate":text,"baseline":baseline})
+    if not objects["candidate"]: raise RuntimeError("build failed")
+    if not objects["baseline"]: raise RuntimeError("symbol inspection failed")
+    obj.write_bytes(objects["candidate"]); bobj.write_bytes(objects["baseline"])
     # The editable unit's own main (from the force-included ligra.h) is made
     # local, so the program's main, and every load, is the driver's.
     linked=obj.with_name(obj.stem+"-linked.o")
