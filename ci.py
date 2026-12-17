@@ -65,7 +65,7 @@ def check_format():
     run([PUMPKIN, "fmt", "--check"], cwd=ROOT)
 
 
-def python_files(*pathspecs):
+def tracked_files(*pathspecs):
     listed = subprocess.run(
         ["git", "ls-files", "-z", "--", *pathspecs],
         cwd=ROOT,
@@ -76,7 +76,7 @@ def python_files(*pathspecs):
 
 
 def check_python():
-    files = python_files("*.py", ":!tasks", ":!.github")
+    files = tracked_files("*.py", ":!tasks", ":!.github")
     print(
         f"==> ruff format --check, ruff check, ty check: {len(files)} files", flush=True
     )
@@ -114,7 +114,7 @@ def check_python():
 
 
 def check_task_python():
-    files = python_files("tasks/*.py", ":!tasks/*/repo/**")
+    files = tracked_files("tasks/*.py", ":!tasks/*/repo/**")
     print(f"==> ruff check {TASK_PYTHON_RULES}: {len(files)} task files", flush=True)
     run(
         [
@@ -132,6 +132,35 @@ def check_task_python():
         ],
         cwd=ROOT,
     )
+
+
+def check_recipes():
+    files = tracked_files("*Dockerfile", "*.Dockerfile")
+    print(
+        f"==> starter modes set in a stage of their own: {len(files)} recipes",
+        flush=True,
+    )
+    late = []
+    for path in files:
+        lines = (ROOT / path).read_text().replace("\\\n", " ").splitlines()
+        starts = [
+            i
+            for i, line in enumerate(lines)
+            if line.lstrip().upper().startswith("FROM ")
+        ]
+        last_stage = lines[starts[-1] if starts else 0 :]
+        if any(
+            line.lstrip().upper().startswith("RUN ") and "agent-permissions.sh" in line
+            for line in last_stage
+        ):
+            late.append(path)
+    if late:
+        raise Failure(
+            f"{', '.join(late)} run agent-permissions.sh in the image's last stage: a layer "
+            "that changes the modes of an earlier layer's files stores each file again. "
+            "Copy the starter and run the script in a stage of its own, then "
+            "`COPY --from=<that stage> /frontier /frontier`"
+        )
 
 
 def check_entries(entries, kind, args=()):
@@ -152,6 +181,7 @@ def main():
     try:
         run([PUMPKIN, "--version"])
         check_format()
+        check_recipes()
         check_python()
         check_task_python()
         entries = tasks()
