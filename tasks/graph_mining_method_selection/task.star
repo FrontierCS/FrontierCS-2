@@ -14,11 +14,12 @@ fcs_task(
     visible_metrics = {
         "geomean_selected_runtime_seconds": (
             "Geometric mean of the stored runtimes of the\n" +
-            "  candidate-selected engines over the 112 train cases, in seconds."
+            "  candidate-selected engines over the 112 train cases, in seconds, to 3 significant\n" +
+            "  digits."
         ),
         "max_selected_relative_error": (
             "Largest stored relative error among the candidate-selected\n" +
-            "  engine estimates."
+            "  engine estimates, to 3 significant digits."
         ),
         "cases": "Number of train cases evaluated.",
     },

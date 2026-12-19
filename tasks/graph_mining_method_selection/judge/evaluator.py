@@ -13,7 +13,8 @@ Metrics (one row per pattern workload: triangle, 4clique):
                             below the reference selector's (1e-12 relative guard).
   accuracy_qualified        every selected estimate meets its error target.
 beats_reference = 1 iff both metrics pass on both patterns. Train also returns
-geomean_selected_runtime_seconds, max_selected_relative_error and cases.
+geomean_selected_runtime_seconds, max_selected_relative_error and cases; a train call's
+scores are whole points and those two metrics have 3 significant digits.
 
 The reference selector is pristine/ + reference.patch, run the same way.
 """
@@ -204,6 +205,17 @@ def _evaluate_reference(suite: list[dict]) -> tuple[bool, list[str], str]:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def _coarse_train_feedback(score: float, unbounded: float, metrics: dict) -> tuple[float, float]:
+    """Round what a train call shows. Flipping one case moves the geometric mean by the factor
+    (t_NS / t_GS) ** (1 / 112), so at full precision a probe that flips one case reads that
+    case's exact runtime ratio, and one that flips several reads a packed word. The score is an
+    exact function of the same mean, so it gets a fixed step of about the same resolution;
+    significant digits would keep it exact near 0."""
+    for key in ("geomean_selected_runtime_seconds", "max_selected_relative_error"):
+        metrics[key] = float(f"{metrics[key]:.3g}")
+    return float(round(score)), float(round(unbounded))
+
+
 def evaluate(tree: str) -> tuple[float, float, str, dict]:
     try:
         final = os.environ.get("FRONTIER_SUBMISSION_ROLE") == "final"
@@ -237,6 +249,8 @@ def evaluate(tree: str) -> tuple[float, float, str, dict]:
                    "max_ns_reference_error": max(case["ns_error"] for case in suite),
                    "cases": len(suite)}
         message = f"score={score:.3f}; regret={regret:.4f}; accuracy={accuracy:.3f}"
+        if not final:
+            score, unbounded = _coarse_train_feedback(score, unbounded, metrics)
         return score, unbounded, message, metrics
     except isolate.IsolateError:
         raise  # a judge fault, never a candidate score

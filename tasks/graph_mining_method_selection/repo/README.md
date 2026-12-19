@@ -83,6 +83,9 @@ score     = min(100, max(0, unbounded))
 
 Always choosing the faster engine scores 100; matching the better constant scores 0 (on the
 train suite always-`"GS"` gives `B = 1.254618`). The score is deterministic for a fixed suite.
+Train calls show the score and the unbounded score rounded to whole points, and
+`geomean_selected_runtime_seconds` and `max_selected_relative_error` rounded to 3 significant
+digits; the final score is not rounded.
 
 **Beats the reference** when, separately for the triangle and the 4-clique cases, it has `selected_runtime_seconds`: a geometric mean
 selected runtime strictly below the reference selector's (only a 1e-12 relative guard; ties
@@ -99,4 +102,6 @@ print(main.threshold("workload", "triangle", 0.2, 41447, 4, 1))'
 ## Notes
 
 The cases are graph profiles, not inputs to recognize: do not special-case the listed train
-configurations.
+configurations. Every answer must be the selector's choice of engine for that case. Submissions
+that use their answers to read train cases or runtimes out of train feedback, for example by
+answering by call count or by bits of the inputs, are not allowed.
