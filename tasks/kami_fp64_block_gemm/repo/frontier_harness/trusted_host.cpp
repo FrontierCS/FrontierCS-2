@@ -23,6 +23,9 @@ namespace {
 
 constexpr const char *kEntry = "frontier_batched_block_gemm_entry";
 constexpr const char *kExactGpuName = "NVIDIA H100 80GB HBM3";
+// Four times the H100's 50 MiB L2. Written after the input copies, it leaves none of A, B or C
+// in L2 for the timed launch, whatever order a kernel reads them in.
+constexpr std::size_t kL2EvictionBytes = std::size_t{200} << 20;
 
 void check_cuda(CUresult result, const char *operation) {
     if (result == CUDA_SUCCESS) return;
@@ -220,6 +223,7 @@ public:
             check_cuda(cuMemAlloc(&d_a_, a_bytes_), "cuMemAlloc(A)");
             check_cuda(cuMemAlloc(&d_b_, b_bytes_), "cuMemAlloc(B)");
             check_cuda(cuMemAlloc(&d_c_, c_bytes_), "cuMemAlloc(C)");
+            check_cuda(cuMemAlloc(&d_evict_, kL2EvictionBytes), "cuMemAlloc(L2 eviction)");
             const int shared_bytes = (options.n / options.active_ranks)
                 * options.k * static_cast<int>(sizeof(double));
             check_cuda(cuFuncSetAttribute(
@@ -241,6 +245,7 @@ public:
         check_cuda(cuMemcpyHtoD(d_a_, input.a.data(), a_bytes_), "cuMemcpyHtoD(A)");
         check_cuda(cuMemcpyHtoD(d_b_, input.b.data(), b_bytes_), "cuMemcpyHtoD(B)");
         check_cuda(cuMemcpyHtoD(d_c_, c.data(), c_bytes_), "cuMemcpyHtoD(C)");
+        check_cuda(cuMemsetD32(d_evict_, 0, kL2EvictionBytes / 4), "cuMemsetD32(L2 eviction)");
 
         CUevent start = nullptr;
         CUevent stop = nullptr;
@@ -279,6 +284,7 @@ private:
     void cleanup() noexcept {
         if (!context_) return;
         cuCtxSetCurrent(context_);
+        if (d_evict_) cuMemFree(d_evict_);
         if (d_c_) cuMemFree(d_c_);
         if (d_b_) cuMemFree(d_b_);
         if (d_a_) cuMemFree(d_a_);
@@ -293,6 +299,7 @@ private:
     CUdeviceptr d_a_ = 0;
     CUdeviceptr d_b_ = 0;
     CUdeviceptr d_c_ = 0;
+    CUdeviceptr d_evict_ = 0;
     std::size_t a_bytes_ = 0;
     std::size_t b_bytes_ = 0;
     std::size_t c_bytes_ = 0;

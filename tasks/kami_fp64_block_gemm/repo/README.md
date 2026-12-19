@@ -94,7 +94,9 @@ per phase, tensor, CTA and element; seeds are withheld.
 - Per workload the trusted host prepares one batch and its CPU golden output, then runs candidate
   and reference in six alternating repetitions (three candidate-first, three reference-first),
   each a new timed phase. The CUDA event encloses one launch of the fixed entry; input
-  preparation and the oracle are outside it.
+  preparation and the oracle are outside it. Before each launch the host copies A, B and C to
+  the device, then writes a 200 MiB scratch buffer, so every launch starts with none of A, B or C
+  in L2.
 
 ## Scoring
 
