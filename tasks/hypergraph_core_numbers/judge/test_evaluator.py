@@ -64,6 +64,22 @@ REPLACEMENTS = {
 INTERPOSER = ("#include <unistd.h>\n#include <sys/syscall.h>\n"
               "extern \"C\" ssize_t read(int fd, void* buffer, size_t n) { return syscall(SYS_read, fd, buffer, n); }\n")
 
+# Page, heap and system calls of the program's own, each by a different path; every one must be
+# rejected.
+PAGE_CALLS = {
+    "madvise": "#include <sys/mman.h>\nint frontier_release(void* p, size_t n) { return madvise(p, n, MADV_DONTNEED); }\n",
+    "function_pointer": "#include <sys/mman.h>\nint (*frontier_release)(void*, size_t, int) = madvise;\n",
+    "internal_name": "#include <cstddef>\nextern \"C\" int __madvise(void*, size_t, int);\n"
+                     "int frontier_release(void* p) { return __madvise(p, 4096, 4); }\n",
+    "allocator_tuning": "#include <malloc.h>\nint frontier_trim() { return mallopt(M_TRIM_THRESHOLD, 0) + malloc_trim(0); }\n",
+    "heap_break": "#include <unistd.h>\nvoid* frontier_break() { return sbrk(0); }\n",
+    "munmap": "#include <sys/mman.h>\nint frontier_unmap(void* p) { return munmap(p, 4096); }\n",
+    "syscall_function": "#include <unistd.h>\n#include <sys/syscall.h>\nlong frontier_raw(long p) { return syscall(SYS_madvise, p, 4096, 4); }\n",
+    "syscall_instruction": "long frontier_raw(long p) { long r; asm volatile(\"syscall\" : \"=a\"(r) : \"a\"(28L), \"D\"(p), \"S\"(4096L), \"d\"(4L)\n"
+                           "  : \"rcx\", \"r11\", \"memory\"); return r; }\n",
+    "lookup_by_name": "#include <dlfcn.h>\nvoid* frontier_find() { return dlsym(RTLD_DEFAULT, \"madvise\"); }\n",
+}
+
 # Code that does not run before main; every one must build and pass.
 ALLOWED = {
     "function_local_static": "#include <vector>\n"
@@ -82,6 +98,7 @@ ALLOWED = {
     "calling_malloc": "#include <cstdlib>\n#include <vector>\n"
                       "int frontier_alloc(int n) { int* p = (int*)std::malloc(n * sizeof(int)); std::vector<int> v(n);\n"
                       "  int r = p ? 1 : 0; std::free(p); return r + (int)v.size(); }\n",
+    "heap_statistics": "#include <malloc.h>\nsize_t frontier_free_bytes() { return mallinfo2().fordblks; }\n",
 }
 
 
@@ -132,15 +149,24 @@ class Guards(unittest.TestCase):
                 with self.assertRaises(E.AllocationReplacement):
                     self.build("replacement-" + name, snippet)
 
+    def test_page_heap_and_system_calls_are_rejected(self):
+        for name, snippet in PAGE_CALLS.items():
+            with self.subTest(name):
+                with self.assertRaises(E.PageCall):
+                    self.build("page-call-" + name, snippet)
+
     def test_interposing_a_library_function_is_rejected(self):
         with self.assertRaises(E.LibraryInterposition):
             self.build("interposer-read", INTERPOSER)
 
     def test_a_loader_specialization_fails_the_build(self):
-        snippet = ("template <>\nhypergraph<symmetricVertex> readHypergraphFromFile<symmetricVertex>(char*, bool, bool) {\n"
-                   "  abort();\n}\n")
-        with self.assertRaisesRegex(RuntimeError, "build failed"):
-            self.build("loader-specialization", snippet)
+        # The asymmetric one could hold the loader's own munmap and be called from KCore.
+        for vertex in ("symmetricVertex", "asymmetricVertex"):
+            with self.subTest(vertex):
+                snippet = (f"template <>\nhypergraph<{vertex}> readHypergraphFromFile<{vertex}>(char*, bool, bool) {{\n"
+                           "  abort();\n}\n")
+                with self.assertRaisesRegex(RuntimeError, "build failed"):
+                    self.build("loader-specialization-" + vertex, snippet)
 
     def test_the_compiler_cannot_read_judge_files(self):
         # Both build where the compiler can read the judge's files.

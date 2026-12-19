@@ -5,9 +5,10 @@
 apps/hyper/frontier_solution/ overlaid. check_tree keeps the original Compute body and the
 KCore result boundary (out_of_scope); a program that defines a symbol exported by a linked
 library or a global allocation or deallocation function (replaceable operator new/delete
-included), or adds code that runs before main (an entry in a start-up table, a dynamic
-initializer the pristine file lacks, an ifunc, a start-up hook), is rejected after the build
-(content_policy). ligra.h's main and the loader are
+included), adds code that runs before main (an entry in a start-up table, a dynamic
+initializer the pristine file lacks, an ifunc, a start-up hook), or calls a page, heap or
+system-call function (PAGE_CALLS, or a system call instruction) outside the shipped headers'
+own code, is rejected after the build (content_policy). ligra.h's main and the loader are
 compiled from the pristine headers in a translation unit of their own, with every symbol but
 main local, so the editable file cannot replace them; it is compiled with explicit
 instantiations of Compute and of the symmetric loader force-included, so an explicit
@@ -15,7 +16,8 @@ specialization of those fails the build. The editable unit is compiled in an ins
 shared isolate that reads only a copy of the tree and the system headers, so an #include or
 .incbin of a judge file fails the build. The original ligra.h -> Compute -> KCore spine runs in
 fresh confined processes (the shared isolate: no judge access, a new private TMPDIR, no forks),
-so no state survives between repeats; every execution's cores are oracle-checked.
+so no state survives between repeats; every execution's cores are oracle-checked. A one-thread
+execution caps OpenMP at one thread and cannot start any other.
 
 Score: t = median over the active workloads of the candidate's seven-run median eight-thread
 runtime (seconds, verifier-timed); raw_score = score_unbounded = 100*exp(-t/0.25). Any failure
@@ -50,14 +52,18 @@ METRICS = ("runtime_seconds", "sequential_runtime_seconds")
 FRAMEWORK_HEADERS = ("hygra.h", "index_map.h", "bucket.h", "edgeMapReduce.h")
 # Force-included after the framework headers into the editable unit: explicit
 # instantiations of Compute, which the separate driver object calls, for the
-# driver's four vertex types, and of the symmetric text loader the judge's
-# command runs. They make the editable unit emit every Compute the driver
-# needs, and an explicit specialization of any of them a compile error
-# ("specialization after instantiation").
+# driver's four vertex types, and of every loader template the driver calls.
+# They make the editable unit emit every Compute the driver needs, and an
+# explicit specialization of any of them a compile error ("specialization after
+# instantiation"), so a loader function in the editable unit is the shipped one.
 VERTICES = ("symmetricVertex", "asymmetricVertex", "compressedSymmetricVertex", "compressedAsymmetricVertex")
-PRELUDE = "".join(f"template void Compute<{v}>(hypergraph<{v}>&, commandLine);\n" for v in VERTICES) + (
-    "template hypergraph<symmetricVertex> readHypergraph<symmetricVertex>(char*, bool, bool, bool, bool);\n"
-    "template hypergraph<symmetricVertex> readHypergraphFromFile<symmetricVertex>(char*, bool, bool);\n")
+PRELUDE = "".join(f"template void Compute<{v}>(hypergraph<{v}>&, commandLine);\n" for v in VERTICES) + "".join(
+    f"template hypergraph<{v}> readHypergraph<{v}>(char*, bool, bool, bool, bool);\n"
+    f"template hypergraph<{v}> readHypergraphFromFile<{v}>(char*, bool, bool);\n"
+    f"template hypergraph<{v}> readHypergraphFromBinary<{v}>(char*, bool);\n"
+    for v in ("symmetricVertex", "asymmetricVertex")) + "".join(
+    f"template hypergraph<{v}> readCompressedHypergraph<{v}>(char*, bool, bool);\n"
+    for v in ("compressedSymmetricVertex", "compressedAsymmetricVertex"))
 
 
 class LibraryInterposition(RuntimeError):
@@ -70,6 +76,10 @@ class AllocationReplacement(LibraryInterposition):
 
 class PreMainCode(RuntimeError):
     """The candidate program adds code that runs before main (a rejection)."""
+
+
+class PageCall(RuntimeError):
+    """The candidate program calls a page, heap or system-call function itself (a rejection)."""
 
 
 class ReferenceVerificationError(RuntimeError):
@@ -228,6 +238,7 @@ def _compile(repo, out, driver):
     exported,hooks=_link_symbols(linkmap,Path(out),{Path(driver).resolve(),linked.resolve()})
     _reject_library_interposition(candidate,baseline,exported)
     _reject_pre_main(candidate,baseline,hooks)
+    _reject_page_calls(candidate,baseline,obj,bobj)
 
 # The global allocation and deallocation functions: every replaceable operator
 # new/new[]/delete/delete[] (C++14 [replacement.functions], with the C++17
@@ -445,18 +456,65 @@ def _reject_pre_main(candidate, baseline, hooks):
     names={s[0] for s in baseline.defined()}
     if any(s[0] in hooks and s[0] not in names for s in candidate.defined()): raise PreMainCode("start-up hook")
 
+# Process exit is timed, and with it the release of every page the process touched. utils.h's
+# mallopt keeps malloc off mmap and free() from trimming, so only these calls can hand pages back
+# early, for example from threads that run while the result is printed: mapping (MAP_FIXED
+# replaces pages), unmapping or advising pages, moving the heap's break, re-tuning or trimming
+# the allocator, detaching shared memory, a direct system call, or a lookup by name. Names match
+# without leading underscores or `libc_`. The shipped headers' own calls (the loader's mmap and
+# munmap, utils.h's mallopt) are allowed.
+PAGE_CALLS=frozenset(["mmap","mmap64","munmap","mremap","madvise","posix_madvise","process_madvise","sbrk",
+                      "brk","mallopt","malloc_trim","shmat","shmdt","syscall","dlopen","dlmopen","dlsym",
+                      "dlvsym","dl_iterate_phdr"])
+SYSCALL_INSTRUCTION=re.compile(r"\t(?:syscall|sysenter)\b|\tint\s+\$0x80\b")
+
+def _reject_page_calls(candidate, baseline, obj, bobj):
+    """No reference to a PAGE_CALLS function from candidate code, and no system call
+    instruction beyond the pristine file's.
+
+    The pristine editable file, compiled with the same flags, is the baseline. A reference is
+    the headers' own when the function holding it has the name of a baseline function that
+    refers to the same name (the loader functions, which PRELUDE keeps from being specialized),
+    or has the code of a baseline function (_ElfObject.same_code), as the unit's start-up
+    function does under another name.
+    """
+    def page_calls(obj):
+        found={}
+        for section,rows in obj.relocations.items():
+            for offset,info,_ in rows:
+                name=re.sub(r"^_*(?:libc_)?","",obj.symbols[info>>32][0].split("@",1)[0])
+                if name in PAGE_CALLS:
+                    function=next((s for s in obj.symbols if s[2]==2 and s[3]==section and s[4]<=offset<s[4]+s[5]),None)
+                    found.setdefault(function,set()).add(name)
+        return found
+    theirs={function[0]:names for function,names in page_calls(baseline).items() if function}
+    functions=[s for s in baseline.symbols if s[2]==2 and s[3]]
+    for function,names in page_calls(candidate).items():
+        if function is None: raise PageCall("page or heap call")
+        if names<=theirs.get(function[0],set()): continue
+        if not any(candidate.same_code(function,baseline,other) for other in functions): raise PageCall("page or heap call")
+    def instructions(path):
+        p=subprocess.run(["objdump","-d","--no-show-raw-insn",str(path)],capture_output=True,text=True,timeout=60)
+        if p.returncode: raise RuntimeError("symbol inspection failed")
+        return len(SYSCALL_INSTRUCTION.findall(p.stdout))
+    if instructions(obj)>instructions(bobj): raise PageCall("system call instruction")
+
 def _run(binary, graph, expected, role, threads=PARALLEL_THREADS):
     # Correctness and time belong to this same execution; child-reported metrics are ignored.
     # Every execution (candidate and reference alike) is a fresh confined process (the shared
     # isolate): it reads only its binary and graph, writes only its own new TMPDIR, and
     # cannot fork, so nothing (a file, SysV segment, keyring or helper process) carries over to
     # the next repeat. The time is the launcher's fork-to-exit stamp of the binary alone.
+    # A one-thread execution runs on one thread: OpenMP is capped at one, and any other thread
+    # start fails (no_clone).
     limit=max(65536,len(expected)*16+8192)
+    one=threads==SEQUENTIAL_THREADS
     result=isolate.run([str(binary),"-s","-rounds","0","-nb","128",str(graph)],
                             timeout_seconds=40,read_paths=[str(binary),str(graph)],
-                            syscalls="no_fork",file_bytes=limit,output_bytes=limit+1,
+                            syscalls="no_clone" if one else "no_fork",file_bytes=limit,output_bytes=limit+1,
                             env={"PATH":os.environ.get("PATH","/usr/bin:/bin"),
-                                 "OMP_NUM_THREADS":str(threads),"OMP_DYNAMIC":"FALSE"})
+                                 "OMP_NUM_THREADS":str(threads),"OMP_DYNAMIC":"FALSE",
+                                 **({"OMP_THREAD_LIMIT":"1"} if one else {})})
     if result.timed_out: raise RuntimeError(f"{role} executable timed out")
     elapsed=result.command_seconds
     if result.returncode or result.limit: raise RuntimeError(f"{role} executable exited with status {result.returncode}")
@@ -533,6 +591,8 @@ def evaluate(tree: str):
             return 0.0,0.0,"program defines a library symbol",{"rejected":"content_policy"}
         except PreMainCode:
             return 0.0,0.0,"program runs code before main",{"rejected":"content_policy"}
+        except PageCall:
+            return 0.0,0.0,"program calls a page, heap or system-call function",{"rejected":"content_policy"}
         try:
             _compile(reference_tree,rb,driver)
         except Exception as error:

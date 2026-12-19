@@ -30,12 +30,20 @@ license, inputs). At most 20 changed files; no deletions, no executable files. A
   `calloc`, `realloc`, `free`, `aligned_alloc`, `posix_memalign`, `memalign`, `valloc`,
   `pvalloc` or `malloc_usable_size`; otherwise `content_policy`. Calling them, and a class's
   own `operator new`, are fine.
+- The program makes no page, heap or system call of its own: no call to `mmap`, `munmap`,
+  `mremap`, `madvise` (any form, huge-page advice included), `sbrk`, `brk`, `mallopt`,
+  `malloc_trim`, `shmat`, `shmdt`, `syscall`, `dlopen`, `dlsym` or `dl_iterate_phdr`, and no
+  system call instruction; otherwise `content_policy`. The timed run includes process exit, so
+  these could hand memory back early to shorten it. The shipped headers' own calls (the
+  loader's, and `utils.h`'s `mallopt`) are allowed; allocate with `new`, `malloc` and the like.
 - Do not specialize, redeclare or overload a template or function of the framework, the driver
   or the loader. The judge compiles the driver's `main` and the loader from the shipped headers
   in a separate translation unit that your code cannot reach. It compiles your file with
-  explicit instantiations placed before it: `Compute` for the driver's four vertex types, and
-  `readHypergraph` / `readHypergraphFromFile` for `symmetricVertex`. An explicit specialization
-  or explicit instantiation of any of these therefore fails the build.
+  explicit instantiations placed before it: `Compute` for the driver's four vertex types,
+  `readHypergraph`, `readHypergraphFromFile` and `readHypergraphFromBinary` for
+  `symmetricVertex` and `asymmetricVertex`, and `readCompressedHypergraph` for the two
+  compressed vertex types. An explicit specialization or explicit instantiation of any of these
+  therefore fails the build.
 - No code may run before `main`: no constructor functions, no namespace-scope objects with
   dynamic initialization or a destructor, no ifunc or `target_clones`, no entries in
   `.init_array`, `.preinit_array`, `.ctors` or `.init`, and no definitions of start-up hooks
@@ -95,7 +103,9 @@ The judge runs every eight-thread execution as (`<input.adj>` is the final posit
 OMP_NUM_THREADS=8 OMP_DYNAMIC=FALSE ./HyperKCore-Efficient -s -rounds 0 -nb 128 <input.adj>
 ```
 
-The one-thread pass runs the same command with `OMP_NUM_THREADS=1`. `-s` selects the symmetric
+The one-thread pass runs the same command with `OMP_NUM_THREADS=1 OMP_THREAD_LIMIT=1`, and the
+process cannot start a thread: every parallel region runs on one thread, and creating a thread any
+other way (`pthread_create`, `std::thread`) fails. `-s` selects the symmetric
 loader and `-rounds 0` leaves only the driver's initial `Compute` call. The judge compiles a
 private copy that writes the returned map to standard error as one line beginning
 `FRONTIER_CORES`; standard output is discarded.
