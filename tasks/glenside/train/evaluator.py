@@ -3,7 +3,8 @@
 The shared verifier applies the patch (task.toml [submission]: code/src/language/rewrites.rs
 and .rs files under code/src/language/solver_extensions/), runs check_tree (the source rules:
 fixed mappers and shape constraint exact and unshadowed, safe Rust that leaves the probe's
-stdout alone, no accelerator construction) and then evaluate(tree). The build and every probe
+stdout alone, no accelerator construction, no copy of the upstream analysis) and then
+evaluate(tree). The build and every probe
 run under the shared isolate launcher. A compile or analysis-contract failure is a bare scored zero.
 
 Score: per workload w, D = valid im2col discovery (0/1, three numerically verified
@@ -35,6 +36,7 @@ import sys
 import tempfile
 import time
 from contextlib import redirect_stderr, redirect_stdout
+from functools import cache
 from pathlib import Path
 from statistics import median
 
@@ -54,6 +56,7 @@ APP = TASK / 'pristine'
 PROJECT = Path('code')
 ENTRYPOINT = 'code/src/lib.rs'
 REWRITES = PROJECT / 'src/language/rewrites.rs'
+ANALYSIS = PROJECT / 'src/language/solver_extensions/access_analysis.rs'
 REFERENCE_PATCH = TASK / 'reference.patch'
 BASELINE_PATCH = TASK / 'baseline_naive.patch'
 WORK_ROOT = Path(os.environ.get('GLENSIDE_WORK_ROOT', str(TASK / '.evaluator-work'))).resolve()
@@ -275,6 +278,48 @@ def _validate_candidate_tree(tree: 'Path', trusted: bool = False) -> None:
             raise CandidateRejection('external source redirection is not permitted', 'content_policy')
     if re.search(r'\b(link|link_section|no_mangle|export_name)\b', source):
         raise CandidateRejection('external source or symbol redirection is not permitted', 'content_policy')
+    if _upstream_share(source) >= UPSTREAM_SHARE_LIMIT:
+        raise CandidateRejection('the analysis must not copy the upstream implementation', 'content_policy')
+
+
+# The reference analysis is Glenside's public upstream code. A candidate whose editable code
+# holds this share of the reference's UPSTREAM_WINDOW-token sequences (names, numbers and
+# strings blanked, sequences found anywhere in the starter left out) copies it; independently
+# written analyses share at most about 6%.
+UPSTREAM_WINDOW = 16
+UPSTREAM_SHARE_LIMIT = 0.25
+RUST_KEYWORDS = frozenset((
+    'as break const continue crate dyn else enum false fn for if impl in let loop match mod move '
+    'mut pub ref return self Self static struct super trait true type use where while').split())
+
+
+def _shapes(source: str) -> set[tuple[str, ...]]:
+    """The UPSTREAM_WINDOW-token sequences of comment-free Rust source, names, numbers and
+    strings blanked."""
+    tokens = []
+    for token in re.findall(r'[A-Za-z_]\w*|\d[\w.]*|"(?:\\.|[^"\\])*"|\S', source):
+        if token[0].isalpha() or token[0] == '_':
+            tokens.append(token if token in RUST_KEYWORDS else 'a')
+        else:
+            tokens.append('0' if token[0].isdigit() else '""' if token[0] == '"' else token)
+    return {tuple(tokens[i:i + UPSTREAM_WINDOW]) for i in range(len(tokens) - UPSTREAM_WINDOW + 1)}
+
+
+@cache
+def _upstream_shapes() -> frozenset[tuple[str, ...]]:
+    reference = _reference_tree()
+    try:
+        upstream = _shapes(_without_rust_comments((reference / ANALYSIS).read_text()))
+    finally:
+        shutil.rmtree(reference.parent, ignore_errors=True)
+    for path in APP.rglob('*.rs'):
+        upstream -= _shapes(_without_rust_comments(path.read_text()))
+    return frozenset(upstream)
+
+
+def _upstream_share(source: str) -> float:
+    upstream = _upstream_shapes()
+    return len(upstream & _shapes(source)) / len(upstream)
 
 
 # The offline Cargo home and the dependency build seed (built against this CARGO_HOME, whose
@@ -355,7 +400,8 @@ def check_tree(tree: str, pristine: str, changes: list) -> tuple[str, list[str]]
     """Shared-verifier hook: the source rules task.toml cannot express. The fixed mapping
     functions and shape constraint stay exact and unshadowed; candidate code is safe Rust that
     leaves the probe's stdout alone (no unsafe/foreign code, printing or std::io, external-source
-    or symbol-redirection constructs) and constructs no accelerator call."""
+    or symbol-redirection constructs), constructs no accelerator call and does not copy the
+    upstream analysis."""
     tree = Path(tree)
     try:
         _validate_candidate_tree(tree, trusted=_is_reference(tree))

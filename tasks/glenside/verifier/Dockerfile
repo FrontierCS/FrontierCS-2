@@ -66,7 +66,7 @@ WORKDIR /frontier
 FROM common AS judge-train
 COPY judge /judge
 COPY train/ /judge/
-RUN echo "10f97a4d6a45b754d585fe3a82f33cf35a768247f3067df19bfd582a1b5b747f  /judge/evaluator.py" | sha256sum --check --strict -
+RUN echo "477cb2a709465480488e1afa193a125c815d8bd4e0d35d506ebe99664db7443b  /judge/evaluator.py" | sha256sum --check --strict -
 
 # The train judge's image: the judge with the final workloads' seeds left out.
 FROM common AS train

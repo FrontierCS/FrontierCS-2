@@ -32,7 +32,11 @@ Rejected as `content_policy`:
 - there and in extension files, outside comments (strings count), the whole words `unsafe`,
   `extern`, `asm`, `global_asm`, `print`, `println`, `io`, `link`, `link_section`, `no_mangle`,
   `export_name`;
-- a `path = "..."` other than a relative `solver_extensions/….rs` path without `..`.
+- a `path = "..."` other than a relative `solver_extensions/….rs` path without `..`;
+- a copy of Glenside's own published implementation of the analysis: write your own. The check
+  ignores comments, names, numbers and string contents, and rejects editable code that holds a
+  quarter or more of that implementation's 16-token sequences (those also in the starter
+  excluded).
 
 ## Interface
 
