@@ -14,7 +14,7 @@ COPY --chmod=a+rX,a-w --from=judge-data / /opt/frontier/task
 FROM common AS judge-eval
 COPY judge /judge
 COPY eval/evaluator.py eval/inner_products.cpp /judge/
-RUN echo "3130c1d46846d5942c2597cc00ee82493e0bb3fab04f4e70b82961f9c273fbd0  /judge/evaluator.py" | sha256sum --check --strict - \
+RUN echo "849796a9dc0e13fdce6231e0a5575d26641aa32df5f9a8968f1a40aa8462c69c  /judge/evaluator.py" | sha256sum --check --strict - \
     && echo "7c73d0434033159cf1ac2707a993e3ba646ee52f200390a0e6218d6c15775ce9  /judge/inner_products.cpp" | sha256sum --check --strict -
 RUN rm /judge/judge_data/audio.data_new /judge/judge_data/mnist.data_new.gz /judge/judge_data/squared_qd_cdf.bin
 

@@ -23,6 +23,10 @@ recall, overall ratio and k-ratio are computed here against judge_data/<dataset>
 harness's float32 arithmetic (performance.h), so the numbers are those the in-process harness
 printed before the split.
 
+Each operating point runs in a process of its own, after one untimed warm-up query on a vector
+that is not a query (WARM_UP_VECTOR), so a query never runs twice in one process: no state a
+query core keeps from an earlier query can cut a later one's time or work.
+
 Pumpkin's port: the inner products of the printed top-k are not the instance's: the judge
 recomputes each from the vector file with the starter's own `cal_inner_product`
 (`inner_products.cpp`). The query time and the verified-candidate count are still the
@@ -38,6 +42,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 TASK_DIR = Path(__file__).resolve().parent
@@ -55,6 +60,8 @@ CAPACITIES = (1, 10, 50, 100)
 RUN_TIMEOUT = 180
 BUILD_TIMEOUT = 120
 HASH_SEED = 314159
+# The first vector after the 300 queries.
+WARM_UP_VECTOR = 300
 # A valid one-row benchmark (N=1, num=1) so the unchanged Preprocess loads no ground truth.
 PLACEHOLDER_BEN = struct.pack("<iiif", 1, 1, 0, 1.0)
 RUN_OUTPUT_BYTES = 64 << 20
@@ -72,9 +79,9 @@ DRIVER = r'''#include "Preprocess.h"
 #include <vector>
 
 int main(int argc, char** argv) {
-    if (argc != 6) return 2;
+    if (argc != 8) return 2;
     std::string data = argv[1], ben = argv[2], table = argv[3];
-    int split = atoi(argv[4]), qnum = atoi(argv[5]);
+    int split = atoi(argv[4]), qnum = atoi(argv[5]), only = atoi(argv[6]), warm = atoi(argv[7]);
     Preprocess prep(data, ben);
     Partition parti(0.8f, prep);
     Parameter param(prep, 5, 12, 1);
@@ -82,8 +89,11 @@ int main(int argc, char** argv) {
     const float ratios[] = {0.6f, 0.8f, 0.9f};
     const int capacities[] = {1, 10, 50, 100};
     std::cout << std::setprecision(9);
+    int point = -1;
     for (float c : ratios) {
         for (int b : capacities) {
+            if (++point != only) continue;
+            { mf_alsh::Query warm_up(warm, c, b, index, prep, b); }
             // Time and cost accumulate exactly as performance.h does; the judge scores the
             // printed top-k against the ground truth this process never sees.
             int num = 0, cost = 0;
@@ -288,17 +298,25 @@ def _build_and_run(app: Path, case_root: Path, split: int, dataset: str = "audio
     binary.chmod(0o755)
     inputs = {"vectors.data_new": str(vectors), "placeholder.ben": PLACEHOLDER_BEN,
               "calibration.bin": str(TASK_DIR / "judge_data" / "squared_qd_cdf.bin")}
-    proc = isolate.run(["./fg", "{in}/vectors.data", "{in}/placeholder.ben",
-                             "{in}/calibration.bin", str(split), str(qnum)],
-                            tree=str(app), timeout_seconds=RUN_TIMEOUT, inputs=inputs,
-                            output_bytes=RUN_OUTPUT_BYTES)
-    if proc.timed_out:
-        raise subprocess.TimeoutExpired("fg", RUN_TIMEOUT)
-    if not proc.ok:
-        raise RuntimeError("submission failed while running the workload")
+    # RUN_TIMEOUT bounds the workload's processes together.
+    deadline = time.monotonic() + RUN_TIMEOUT
+    lines = []
+    for point in range(len(APPROXIMATION_RATIOS) * len(CAPACITIES)):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise subprocess.TimeoutExpired("fg", RUN_TIMEOUT)
+        proc = isolate.run(["./fg", "{in}/vectors.data", "{in}/placeholder.ben",
+                                 "{in}/calibration.bin", str(split), str(qnum), str(point),
+                                 str(WARM_UP_VECTOR)],
+                                tree=str(app), timeout_seconds=left, inputs=inputs,
+                                output_bytes=RUN_OUTPUT_BYTES)
+        if proc.timed_out:
+            raise subprocess.TimeoutExpired("fg", RUN_TIMEOUT)
+        if not proc.ok:
+            raise RuntimeError("submission failed while running the workload")
+        lines += proc.stdout.decode().splitlines()
     truth = _ground_truth(dataset)
     rows, queries = [], []
-    lines = proc.stdout.decode().splitlines()
     exact = iter(_exact_products(vectors, [_parse_query(line) for line in lines
                                            if line.startswith("FARGO_METRIC_QUERY ")]))
     for line in lines:

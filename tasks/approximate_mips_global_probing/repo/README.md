@@ -57,7 +57,7 @@ and run (108 cases: K=1..9, L∈{1,2,5}, zero/one/random projections, reset reus
 ranges, completeness, no duplicates, scores and termination, must finish within 15 s, and its
 stdout must be exactly the harness's PASS line, so `src/alg.cpp` must print nothing to stdout.
 Its `stop()` calls use the calibration path `"unused"`. A run scores 0 if the conformance check, the build (120 s) or a
-workload run (180 s) fails, or if the probe stream is invalid, incomplete, duplicated or reports a
+workload (180 s for its 12 processes together) fails, or if the probe stream is invalid, incomplete, duplicated or reports a
 false QD, or the metrics are malformed or non-finite.
 
 ## Workload
@@ -68,7 +68,9 @@ false QD, or the metrics are malformed or non-finite.
 | MNIST | 60,000 × 784 (raw grayscale pixels) | same | train half | train half + held-out half |
 
 Every query runs at c ∈ {0.6, 0.8, 0.9} and k ∈ {1, 10, 50, 100}: 12 operating points per
-dataset/split, 24 in train, 48 in final. Performance tests use K=12, L=5. Ground truth is the
+dataset/split, 24 in train, 48 in final. Each operating point runs in a fresh process: the index is
+built, one untimed warm-up query runs on a vector that is not a query, then the point's queries run
+once each, so state kept across queries cannot replay an earlier query's work. Performance tests use K=12, L=5. Ground truth is the
 exhaustive top-100, computed outside candidate execution. Measured per point: recall, overall
 ratio (mean rankwise inner-product ratio), query time and verified candidates. Query time covers,
 per query, the projection, `make_query_core()`, `reset`, all probing, `stop` calls and candidate
