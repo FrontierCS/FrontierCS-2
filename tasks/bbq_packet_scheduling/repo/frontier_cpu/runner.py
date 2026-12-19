@@ -129,11 +129,21 @@ def schedule(case):
 
     Correctness probes are outside the timed interval. IDs never repeat.
     The host model determines priority, never models the RTL's bitmap algorithm.
+    Payloads are distinct and drawn from all 64 bits, so a narrowed data path fails. They come
+    from their own generator, which leaves the operations and priorities as `seed` alone gives.
     """
     rng = random.Random(case['seed'])
+    payload_rng = random.Random(f"payload-{case['seed']}")
+    payloads = set()
     n, priorities = case['capacity'], case['width'] ** case['depth']
     rows, timed = [], []
-    size, serial = 0, 0
+    size = 0
+    def payload():
+        value = 0
+        while value == 0 or value in payloads:
+            value = payload_rng.getrandbits(64)
+        payloads.add(value)
+        return value
     def idle(count=DRAIN):
         rows.extend([(0, 0, 0, 0, 0)] * count)
     def reset():
@@ -142,10 +152,9 @@ def schedule(case):
         idle(max(n, priorities) + DRAIN)
         size = 0
     def op(kind, priority=0, timing=False, reject=False):
-        nonlocal size, serial
-        serial += 1
+        nonlocal size
         cycle = len(rows)
-        rows.append((0, 1, kind, serial if kind == 0 else 0, priority))
+        rows.append((0, 1, kind, payload() if kind == 0 else 0, priority))
         if not reject:
             size += 1 if kind == 0 else -1
             assert 0 <= size <= n

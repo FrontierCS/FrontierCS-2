@@ -53,6 +53,8 @@ handled correctly across adjacent operations and subtree/bucket transitions.
 Adjacent same-bucket dequeues may follow the supplied stage's coloring order;
 isolated FIFO and upstream regression behavior remain required. Dropped,
 duplicated, incorrect or extra responses invalidate the affected workload.
+Every enqueued payload is distinct and drawn uniformly from all 64 bits; a
+dequeue must return it whole.
 
 The generated `bbq.sv` is checked as raw text, comments included: it is invalid if it contains the
 whole words `DPI`, `force`, `release`, `bind`, `program` or `interface` (so a comment such as
