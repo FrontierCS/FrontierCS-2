@@ -47,7 +47,7 @@ def is_candidate_model_error(row, ident, workload):
         return False
     if workload == 'swe':
         patch = episode.get('patch')
-        return (episode.get('exit_status') in {'api_error', 'limit_with_patch'}
+        return (episode.get('exit_status') == 'api_error'
                 and isinstance(patch, str)
                 and row.get('patch_sha256') == 'sha256:' + hashlib.sha256(patch.encode()).hexdigest())
     return (workload == 'bfcl' and episode.get('exit_status') == 'api_error'
@@ -118,6 +118,13 @@ def project_complete_batch(batch, group: PreparedGroup, *, swe_receipts=None,
                 execution='candidate_error', source_status='cpu_observed_case_failure'))
             continue
         episode = row.get('episode')
+        if (ident in model_case_failures and variant == 'candidate'
+                and is_candidate_model_error(row, ident, group.workload)):
+            # A case that ended on an HTTP error of the candidate server is r_i = 1/8, also
+            # when its correctness check failed, never its short measured time.
+            output.append(InstanceObservation(ident, None, False,
+                execution='candidate_error', source_status='api_error'))
+            continue
         if ident in model_case_failures:
             if row.get('supervised_terminal') is not None:
                 from model_case_timing import owned_case_failure_seconds

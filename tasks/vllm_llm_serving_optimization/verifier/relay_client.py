@@ -17,6 +17,7 @@ import time
 import attestation
 from pod import RemoteExecutionError, SidecarExecutionError, SchedulerPreinputInfrastructureError
 import scheduler_failure_contract
+from batch_measurements import is_candidate_model_error
 from cpu_reference_verdict import TrustedMeasurementError
 from sidecar_catalog import SCHEDULER, SCHEDULER_PYTHON
 from scheduler_stream import Decoder, FrameError, SCHEMA as STREAM_SCHEMA, decode
@@ -48,7 +49,7 @@ def canonical_bytes(value):
                       allow_nan=False).encode()
 
 
-def remote_terminal_classification(kind, group, remote):
+def remote_terminal_classification(kind, group, remote, variant):
     """Use the CPU-owned workload to contain every SWE episode failure."""
     context = remote.get('failure_context')
     declared = context.get('boundary') if isinstance(context, dict) else None
@@ -60,6 +61,14 @@ def remote_terminal_classification(kind, group, remote):
     is_case = (kind == 'correctness' or swe or declared_case or
                any(event.get('kind') == 'testbed' for event in errors))
     episode = remote.get('episode')
+    if (kind == 'batch' and variant == 'candidate' and isinstance(episode, dict)
+            and episode.get('exit_status') == 'api_error'
+            and is_candidate_model_error(remote, remote.get('instance_id'), group.split('/')[0])):
+        # One HTTP error response of the candidate server, with complete evidence: the
+        # conversation ends there and the batch carries it to the projection, which scores
+        # that case alone as a candidate error (r_i = 1/8). Other failures, and every failure
+        # of the fixed vanilla and reference captures, are classified below.
+        return Boundary('swe_case' if swe else 'candidate_service', 'execution'), False
     failed = episode is None or 'execution_error' in remote
     # A model error can retain a partial patch. That does not make its episode
     # complete, and reference/vanilla failures have the same per-case boundary.
@@ -67,6 +76,7 @@ def remote_terminal_classification(kind, group, remote):
         failed = (failed or remote.get('requires_error_attribution') is True or bool(errors)
                   or (isinstance(episode, dict) and bool(episode.get('error'))))
         if (isinstance(episode, dict) and episode.get('exit_status') == 'api_error'
+                and not str(episode.get('patch') or '').strip()
                 and errors and all(event.get('kind') == 'model'
                     and event.get('error_origin') == 'model_api_response' for event in errors)):
             # A serving endpoint failure is C1; generated commands/patches and
@@ -175,7 +185,8 @@ class SchedulerRelay:
                     else:
                         remote = payload['record']
                         try:
-                            boundary, failed = remote_terminal_classification(kind, slot.group, remote)
+                            boundary, failed = remote_terminal_classification(
+                                kind, slot.group, remote, slot.variant)
                         except Exception:
                             # Only remote-record classification is in this catch.
                             # Durable controller observation remains outside.

@@ -78,10 +78,13 @@ batched, cached and served.
 - A normally completed wrong answer keeps its measured latency. BFCL `force_quit` and SWE
   `limit_with_patch` from the original step limit can still be complete results; a shell
   command timing out inside a conversation is tool feedback.
-- A missing or unusable case result, or a single-case error of your server, gets `r_i = 1/8`;
-  if your server fails a whole load group (fails to start, crashes), that benchmark (SWE or
-  BFCL) scores 0. Either way the group fails beats-the-reference. The scoring watchdog time
-  bounds apply to model-caused case failures.
+- A missing or unusable case result, or a single-case error of your server, gets `r_i = 1/8`.
+  A single-case error is an HTTP error response to one request of a conversation: that
+  conversation ends there and is incorrect, and the other conversations continue. If your server
+  fails a whole load group (fails to start, crashes), or a BFCL request gets no response at all
+  (refused, reset or timed out), that benchmark (SWE or BFCL) scores 0. Either way the group fails
+  beats-the-reference. The scoring watchdog time bounds apply to model-caused case failures,
+  such as an SWE request that gets no response.
 - Baseline, provider-authentication, test-sandbox and platform failures (a whole-group
   scheduler or test-sandbox outage counts; independent per-case failures do not) are unscored
   infrastructure errors.

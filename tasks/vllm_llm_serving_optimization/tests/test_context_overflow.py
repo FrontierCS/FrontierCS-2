@@ -1,4 +1,5 @@
-"""CPU-only: a SWE conversation outgrowing the fixed context window costs one case.
+"""CPU-only: a SWE conversation outgrowing the fixed context window, or getting one HTTP error
+response from the candidate server, costs one case.
 
     uv run --no-project --with openai==3.13.0 python -m unittest discover -s tests -v
 
@@ -83,8 +84,8 @@ def episode(failure, patch):
     return json.loads(json.dumps(record))  # what the relay receives
 
 
-def decide(record):
-    boundary, failed = remote_terminal_classification('batch', 'swe/high', record)
+def decide(record, variant='candidate'):
+    boundary, failed = remote_terminal_classification('batch', 'swe/high', record, variant)
     decision = classify_failure(SimpleNamespace(), boundary, candidate_input_dispatched=True)
     return boundary, failed, decision
 
@@ -119,23 +120,39 @@ class ContextOverflow(unittest.TestCase):
         self.assertTrue(failed)
         self.assertEqual((boundary.kind, decision['affected_scope']), ('swe_case', 'case'))
 
-    def test_other_model_api_errors_stay_group_no_credit(self):
-        for failure in (status_error(500, 'engine dead'), status_error(400, 'bad sampling params'),
-                        openai.APIConnectionError(request=REQUEST)):
-            with self.subTest(error=type(failure).__name__):
-                record = episode(failure, '')
-                self.assertEqual(record['episode']['exit_status'], 'api_error')
-                boundary, failed, decision = decide(record)
-                self.assertTrue(failed)
-                if isinstance(failure, openai.APIStatusError):
-                    self.assertEqual(boundary.kind, 'candidate_service')
-                    self.assertEqual((decision['affected_scope'], decision['scientific_effect']),
-                                     ('workload_group', 'evaluation_fail_affected_scope_no_credit'))
-                else:
-                    # A client-side transport error is not a model API response; this
-                    # change leaves its existing (case-level) classification alone.
+    def test_http_error_fails_only_its_case(self):
+        # Any other HTTP error response of the candidate server, with or without a partial
+        # patch: the episode stays api_error and is a complete record, which the projection
+        # scores as that case's candidate error (r_i = 1/8; tests/test_http_error.py).
+        for failure in (status_error(500, 'engine dead'), status_error(400, 'bad sampling params')):
+            for patch in ('', PATCH):
+                with self.subTest(error=failure.status_code, patch=bool(patch)):
+                    record = episode(failure, patch)
+                    self.assertEqual(record['episode']['exit_status'], 'api_error')
+                    self.assertEqual(record['episode']['patch'], patch)
+                    boundary, failed, decision = decide(record)
+                    self.assertFalse(failed)
                     self.assertEqual(boundary.kind, 'swe_case')
 
+    def test_http_error_of_fixed_captures_keeps_its_boundary(self):
+        # Vanilla and reference captures are fixed targets; their classification is unchanged:
+        # without a partial patch the group, with one the case (as `limit_with_patch` was).
+        for patch, expected in (('', ('candidate_service', 'workload_group')), (PATCH, ('swe_case', 'case'))):
+            record = episode(status_error(500, 'engine dead'), patch)
+            for variant in ('vanilla', 'reference'):
+                with self.subTest(variant=variant, patch=bool(patch)):
+                    boundary, failed, decision = decide(record, variant)
+                    self.assertTrue(failed)
+                    self.assertEqual((boundary.kind, decision['affected_scope']), expected)
+
+    def test_transport_error_keeps_its_case_boundary(self):
+        # A client-side transport error is not a model API response; its existing
+        # (case-level, watchdog-bound) classification is unchanged.
+        record = episode(openai.APIConnectionError(request=REQUEST), '')
+        self.assertEqual(record['episode']['exit_status'], 'api_error')
+        boundary, failed, decision = decide(record)
+        self.assertTrue(failed)
+        self.assertEqual((boundary.kind, decision['disposition']), ('swe_case', 'case_fail'))
 
 if __name__ == '__main__':
     unittest.main()

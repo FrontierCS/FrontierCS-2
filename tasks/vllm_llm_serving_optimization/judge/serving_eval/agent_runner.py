@@ -94,22 +94,27 @@ def run_instance(
                 extra_body={"vllm_xargs": {"job_id": str(instance_id)}},
             )
         except Exception as exc:  # noqa: BLE001
-            # An API error ends the loop, but any edits the agent already made
-            # to the sandbox are real work — capture the patch-so-far instead
-            # of discarding it. The growing conversation exceeding the model's
-            # context window ends it like the step limit: "incomplete", so it
-            # is not taken for a serving-endpoint failure.
-            exit_status = "incomplete" if _is_context_overflow(exc) else "api_error"
+            # An API error ends the loop; the patch-so-far is kept with the
+            # result. The growing conversation exceeding the model's context
+            # window ends it like the step limit: "incomplete" (or
+            # "limit_with_patch"), so it is not taken for a serving-endpoint
+            # failure. Any other API error stays "api_error", partial patch or
+            # not: that one case scores as a candidate error.
+            overflow = _is_context_overflow(exc)
             partial_patch = ""
             try:
                 partial_patch = sandbox.read_patch() if sandbox is not None else ""
             except Exception:  # noqa: BLE001
                 partial_patch = ""
+            if not overflow:
+                exit_status = "api_error"
+            elif partial_patch.strip():
+                exit_status = "limit_with_patch"
             return InstanceResult(
                 instance_id=instance_id,
                 latency_seconds=(ended := time.perf_counter()) - started, started_monotonic=started, ended_monotonic=ended,
                 n_calls=len(per_call),
-                exit_status="limit_with_patch" if partial_patch.strip() else exit_status,
+                exit_status=exit_status,
                 patch=partial_patch,
                 error=type(exc).__name__,
                 per_call_seconds=per_call,
