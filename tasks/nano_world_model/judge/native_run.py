@@ -12,7 +12,7 @@ The trusted runner (Verifier GPU image, this judge baked at /opt/frontier/task) 
 the reference's native run on the real judge data and, given the candidate's latents, the same
 native pipeline (caller: the reference tree) with dfot_sample returning those latents in call
 order (NANOWM_LATENTS_REPLAY), so decode, writer and ground truth are the native code paths. It
-writes {"reference": rows, "candidate": rows | null}, one {psnr, ssim, lpips} row per clip.
+writes {"reference": rows, "candidate": rows | null}, one clip_metrics row per clip.
 """
 
 from __future__ import annotations
@@ -87,8 +87,36 @@ def prepare(checkpoint: Path) -> int:
     return 0
 
 
+MOTION_THRESHOLD = 0.05
+
+
+def clip_metrics(pred, gt, context, psnr_metric, ssim_metric, lpips_metric, lpips_map) -> dict[str, float]:
+    """One clip's metrics. `pred`, `gt`: the three future frames [3, C, H, W] in [0, 1]; `context`:
+    the recorded context frame [C, H, W]; `lpips_map`: a spatial LPIPS.
+
+    The motion metrics cover only the pixels where a recorded future frame differs from the context
+    frame by more than MOTION_THRESHOLD in some channel (a mask per frame), pooled over the three
+    frames: a copy of the context frame is wrong on every one of them, so they measure the
+    predicted dynamics alone."""
+    import torch
+
+    mask = ((gt - context).abs().amax(dim=1, keepdim=True) > MOTION_THRESHOLD).to(gt.dtype)
+    pixels = mask.sum()
+    if pixels == 0:
+        raise RuntimeError("a graded clip has no motion")
+    with torch.no_grad():
+        motion_mse = ((pred - gt) ** 2 * mask).sum() / (pixels * gt.shape[1])
+        return {
+            "psnr": psnr_metric(pred, gt).mean().item(),
+            "ssim": ssim_metric(pred, gt).mean().item(),
+            "lpips": lpips_metric(pred * 2 - 1, gt * 2 - 1).mean().item(),
+            "psnr_motion": (10 * torch.log10(1.0 / (motion_mse + 1e-8))).item(),
+            "lpips_motion": ((lpips_map(pred * 2 - 1, gt * 2 - 1) * mask).sum() / pixels).item(),
+        }
+
+
 def measure(run_root: Path, subset: Path) -> list[dict[str, float]]:
-    """PSNR, SSIM and LPIPS of each clip's saved future frames against its ground truth."""
+    """Each clip's metrics (clip_metrics) of its saved future frames against its ground truth."""
     import lpips
     import numpy as np
     import piqa
@@ -98,6 +126,7 @@ def measure(run_root: Path, subset: Path) -> list[dict[str, float]]:
     psnr_metric = piqa.PSNR(epsilon=1e-8, value_range=1.0, reduction="none").to(device).eval()
     ssim_metric = piqa.SSIM(window_size=11, sigma=1.5, n_channels=3, reduction="none").to(device).eval()
     lpips_metric = lpips.LPIPS(net="vgg").to(device).eval()
+    lpips_map = lpips.LPIPS(net="vgg", spatial=True).to(device).eval()
     rows: list[dict[str, float]] = []
     for spec in json.loads(subset.read_text(encoding="utf-8"))["slices"]:
         tag = f"traj_{spec['traj_idx']:04d}_start_{spec['start_frame']:04d}"
@@ -105,11 +134,8 @@ def measure(run_root: Path, subset: Path) -> list[dict[str, float]]:
         with np.load(match) as payload:
             pred = torch.from_numpy(payload["pred"][:, 1:]).permute(1, 0, 2, 3).to(device)
             gt = torch.from_numpy(payload["gt"][:, 1:]).permute(1, 0, 2, 3).to(device)
-        with torch.no_grad():
-            psnr = psnr_metric(pred, gt).mean().item()
-            ssim = ssim_metric(pred, gt).mean().item()
-            lpips_value = lpips_metric(pred * 2 - 1, gt * 2 - 1).mean().item()
-        rows.append({"psnr": psnr, "ssim": ssim, "lpips": lpips_value})
+            context = torch.from_numpy(payload["gt"][:, 0]).to(device)
+        rows.append(clip_metrics(pred, gt, context, psnr_metric, ssim_metric, lpips_metric, lpips_map))
     return rows
 
 

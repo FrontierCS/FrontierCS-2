@@ -2,9 +2,9 @@
 
 Implement the latent-video sampler of the NanoWM world model so that its predicted future frames
 match the recorded ones as closely as possible. The score rises with PSNR and SSIM and falls with
-LPIPS, relative to a hidden reference sampler measured in the same verification (the reference
-scores 50). A valid submission returns a finite latent tensor of the required shape for every
-clip and passes the source policy below.
+LPIPS, over whole frames and over the pixels that move, relative to a hidden reference sampler
+measured in the same verification (the reference scores 50). A valid submission returns a finite
+latent tensor of the required shape for every clip and passes the source policy below.
 
 ## Task
 
@@ -128,24 +128,42 @@ sampling call per clip. Speed is not scored.
 
 Per clip, `P_i`, `S_i`, `L_i` are the means over the three future frames of PSNR (dB; `[0,1]` RGB,
 range 1.0, epsilon 1e-8), SSIM (11×11 window, sigma 1.5, 3 channels) and VGG-LPIPS (inputs mapped
-to `[-1,1]`). `P`, `S`, `L` are their means over all clips; `P*`, `S*`, `L*` the reference's on the
-same clips:
+to `[-1,1]`).
+
+The motion metrics `Pm_i` and `Lm_i` cover only the clip's motion pixels: in each recorded future
+frame, the pixels that differ from the recorded context frame by more than 0.05 (on `[0,1]`) in
+some channel, a mask per frame. The masks come from the recorded frames alone. `Pm_i` is the PSNR
+of the mean squared error over the motion pixels of all three frames together (all channels,
+epsilon 1e-8); `Lm_i` is the mean of the spatial VGG-LPIPS map over them. A prediction that keeps
+the context frame is wrong on every motion pixel.
+
+`P`, `S`, `L`, `Pm`, `Lm` are the means over all clips; `P*`, `S*`, `L*`, `Pm*`, `Lm*` the
+reference's on the same clips:
 
 ```text
-g_P = (P - P*) / 2.5
-g_S = log2((1 - S*) / (1 - S)) / 0.3        # 1 - S, 1 - S*, L, L* floored at 1e-6
-g_L = log2(L* / L) / 0.4
-G   = min(1, max(0, (min(g_P, g_S, g_L) + 0.06) / 0.05))
-t_m = tanh(g_m)
-score = 50 + (50/3) * (sum of G*t_m over positive t_m + sum of t_m over negative t_m)
+g_P  = (P - P*) / 2.5
+g_S  = log2((1 - S*) / (1 - S)) / 0.3        # 1 - S, 1 - S*, L, L*, Lm, Lm* floored at 1e-6
+g_L  = log2(L* / L) / 0.4
+g_Pm = (Pm - Pm*) / 2.5
+g_Lm = log2(Lm* / Lm) / 0.4
+G    = min(1, max(0, (min(g_P, g_S, g_L, g_Pm, g_Lm) + 0.06) / 0.05))
+u_m  = G * tanh(g_m) if g_m > 0, else tanh(g_m)
+score = 50 + 50 * (0.5 * mean(u_P, u_S, u_L) + 0.5 * mean(u_Pm, u_Lm))
 ```
 
 Anchors: the starter scores 0; matching the reference scores 50; the score stays strictly between
-0 and 100 (+1 dB mean PSNR alone ≈ 56.33; +1 dB PSNR, 10% lower `1 - SSIM` and 10% lower LPIPS together ≈ 70.17). Gains count only while every
-`g_m > -0.06` (fully while `≥ -0.01`), so one metric cannot pay for another.
+0 and 100. +1 dB on both PSNRs with 10% lower `1 - SSIM`, LPIPS and motion LPIPS ≈ 69.37; the same
+whole-frame gains with no gain on the motion pixels ≈ 60.08. Gains count only while every
+`g_m > -0.06` (fully while `≥ -0.01`), so one metric cannot pay for another, and whole-frame gains
+cannot pay for worse motion.
 
-**Beats the reference** requires, on every final clip, PSNR and SSIM strictly higher and LPIPS
-strictly lower than the reference's (no tolerance; ties fail). It does not change the score.
+**Beats the reference** requires all of:
+- on every final clip, PSNR and SSIM strictly higher and LPIPS strictly lower than the
+  reference's (no tolerance; ties fail);
+- over the final suite, `Pm ≥ Pm* + 0.5` dB and `Lm ≤ 0.95 × Lm*`.
+
+It does not change the score. In train `beat_spec_progress`, `psnr_motion` and `lpips_motion`
+report the suite-level comparison on every clip.
 
 ## Running locally
 

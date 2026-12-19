@@ -26,7 +26,9 @@
     "solver_visible_metrics": [
       "psnr",
       "ssim",
-      "lpips"
+      "lpips",
+      "psnr_motion",
+      "lpips_motion"
     ]
   },
   "runtime": {

@@ -18,19 +18,24 @@ source policy) and calls evaluate(tree): the starter with only the allowed files
 
 Scoring. Each suite clip (4 development, 6 final) is sampled once by the candidate and by the
 trusted reference in the same verification. Per clip: PSNR, SSIM and LPIPS (VGG) over the three
-future frames; the means P, S, L over all clips against the reference's P*, S*, L*:
+future frames, and PSNR and LPIPS over the motion pixels only (native_run.clip_metrics); the means
+P, S, L, Pm, Lm over all clips against the reference's P*, S*, L*, Pm*, Lm*:
   g_P = (P - P*)/2.5, g_S = log2((1-S*)/(1-S))/0.3, g_L = log2(L*/L)/0.4,
-  G = clamp((min g + 0.06)/0.05, 0, 1), t = tanh(g),
-  score_unbounded = 50 + 50/3 * (sum of G*t over positive t + sum of t over negative t);
+  g_Pm = (Pm - Pm*)/2.5, g_Lm = log2(Lm*/Lm)/0.4,
+  G = clamp((min of all five g + 0.06)/0.05, 0, 1), u = G*tanh(g) if g > 0 else tanh(g),
+  score_unbounded = 50 + 50 * (0.5 * mean u over P, S, L + 0.5 * mean u over Pm, Lm);
   raw_score = clamp(score_unbounded, 0, 100). The reference scores 50.
-Metrics (per clip, beat_spec_workload_passes):
-  psnr   mean PSNR (dB) of the future frames, higher is better; passes if > reference.
-  ssim   mean SSIM, higher is better; passes if > reference.
-  lpips  mean LPIPS, lower is better; passes if < reference.
-beats_reference = 1 iff every clip passes all three (no ties). A candidate whose sampling fails
-(a crash, the deadline, a lost session or an output-cap overrun on its own machine, or a missing
-or malformed latent) scores 0 and fails every clip once the reference run succeeded; a failure of
-the device check, of the trusted runner or of the reference raises (an unscored verification).
+Metrics (beat_spec_workload_passes, per clip):
+  psnr          mean PSNR (dB) of the future frames; passes if > reference.
+  ssim          mean SSIM; passes if > reference.
+  lpips         mean LPIPS; passes if < reference.
+  psnr_motion   suite mean, on every clip; passes if >= reference + 0.5 dB.
+  lpips_motion  suite mean, on every clip; passes if <= 0.95 * reference.
+beats_reference = 1 iff every clip passes all five (a per-clip tie fails). A candidate whose
+sampling fails (a crash, the deadline, a lost session or an output-cap overrun on its own machine,
+or a missing or malformed latent) scores 0 and fails every clip once the reference run succeeded;
+a failure of the device check, of the trusted runner or of the reference raises (an unscored
+verification).
 """
 
 from __future__ import annotations
@@ -78,6 +83,17 @@ LPIPS_SCALE_LOG2 = 0.4     # log2 ratio of mean LPIPS, reference / candidate
 GATE_FULL = -0.01          # gains count fully while every normalised gain >= this
 GATE_ZERO = -0.06          # ... and not at all once any normalised gain <= this
 _ERROR_FLOOR = 1e-6        # keeps the log ratios finite for perfect predictions
+FULL_METRICS = ("psnr", "ssim", "lpips")
+# Measured only where a recorded future frame differs from the context frame
+# (native_run.clip_metrics), where a copy of the context frame is wrong by construction. They carry this share of the score; every metric can
+# still withdraw all credit through the gate.
+MOTION_METRICS = ("psnr_motion", "lpips_motion")
+METRICS = FULL_METRICS + MOTION_METRICS
+MOTION_WEIGHT = 0.5
+# Beating the reference also needs these suite-mean motion margins: keeping the context frame
+# in static regions wins the full-frame metrics on every clip without predicting any motion.
+BEAT_MOTION_PSNR_DB = 0.5
+BEAT_MOTION_LPIPS_RATIO = 0.95
 
 
 class CandidateExecutionError(Exception):
@@ -263,35 +279,61 @@ def _trusted_rows(suite: str, files: Path, scratch: Path, with_candidate: bool) 
 
 
 def _suite_means(rows: list[dict[str, float]]) -> dict[str, float]:
-    return {name: statistics.fmean(row[name] for row in rows) for name in ("psnr", "ssim", "lpips")}
+    return {name: statistics.fmean(row[name] for row in rows) for name in METRICS}
 
 
-def metric_gains(candidate: list[dict[str, float]], reference: list[dict[str, float]]) -> tuple[float, float, float]:
-    """Normalised PSNR, SSIM and LPIPS gains of the suite means over the reference (0 = equal)."""
+def metric_gains(candidate: list[dict[str, float]], reference: list[dict[str, float]]) -> dict[str, float]:
+    """Normalised gains of the suite means over the reference (0 = equal), one per metric."""
     if not candidate or len(candidate) != len(reference):
         raise ValueError("candidate and reference must cover the same clips")
     c, r = _suite_means(candidate), _suite_means(reference)
-    return (
-        (c["psnr"] - r["psnr"]) / PSNR_SCALE_DB,
-        math.log2(max(1.0 - r["ssim"], _ERROR_FLOOR) / max(1.0 - c["ssim"], _ERROR_FLOOR)) / SSIM_SCALE_LOG2,
-        math.log2(max(r["lpips"], _ERROR_FLOOR) / max(c["lpips"], _ERROR_FLOOR)) / LPIPS_SCALE_LOG2,
-    )
+
+    def error_ratio(name: str, error) -> float:
+        return math.log2(max(error(r[name]), _ERROR_FLOOR) / max(error(c[name]), _ERROR_FLOOR))
+
+    return {
+        "psnr": (c["psnr"] - r["psnr"]) / PSNR_SCALE_DB,
+        "ssim": error_ratio("ssim", lambda s: 1.0 - s) / SSIM_SCALE_LOG2,
+        "lpips": error_ratio("lpips", lambda value: value) / LPIPS_SCALE_LOG2,
+        "psnr_motion": (c["psnr_motion"] - r["psnr_motion"]) / PSNR_SCALE_DB,
+        "lpips_motion": error_ratio("lpips_motion", lambda value: value) / LPIPS_SCALE_LOG2,
+    }
 
 
 def continuous_score(candidate: list[dict[str, float]], reference: list[dict[str, float]]) -> float:
     """Reference-relative quality score; the reference scores exactly 50."""
     gains = metric_gains(candidate, reference)
     # A metric that is worse than the reference withdraws the credit for the others.
-    gate = min(1.0, max(0.0, (min(gains) - GATE_ZERO) / (GATE_FULL - GATE_ZERO)))
-    terms = [math.tanh(value) for value in gains]
-    return REFERENCE_SCORE + (50.0 / 3.0) * sum(gate * t if t > 0 else t for t in terms)
+    gate = min(1.0, max(0.0, (min(gains.values()) - GATE_ZERO) / (GATE_FULL - GATE_ZERO)))
+
+    def mean_term(names: tuple[str, ...]) -> float:
+        terms = [math.tanh(gains[name]) for name in names]
+        return statistics.fmean(gate * t if t > 0 else t for t in terms)
+
+    return REFERENCE_SCORE + 50.0 * ((1.0 - MOTION_WEIGHT) * mean_term(FULL_METRICS)
+                                     + MOTION_WEIGHT * mean_term(MOTION_METRICS))
+
+
+def beat_passes(candidate: list[dict[str, float]], reference: list[dict[str, float]]) -> list[dict[str, bool]]:
+    """Per clip: PSNR and SSIM strictly higher, LPIPS strictly lower (ties fail). The motion
+    entries compare the suite means against the margins and repeat on every clip."""
+    c, r = _suite_means(candidate), _suite_means(reference)
+    motion = {
+        "psnr_motion": c["psnr_motion"] - r["psnr_motion"] >= BEAT_MOTION_PSNR_DB,
+        "lpips_motion": c["lpips_motion"] <= BEAT_MOTION_LPIPS_RATIO * r["lpips_motion"],
+    }
+    return [
+        {"psnr": cand["psnr"] > ref["psnr"], "ssim": cand["ssim"] > ref["ssim"],
+         "lpips": cand["lpips"] < ref["lpips"], **motion}
+        for cand, ref in zip(candidate, reference)
+    ]
 
 
 def _validate_rows(rows: list[dict[str, float]], suite: str) -> None:
     if len(rows) != _expected_workloads(suite):
         raise CandidateExecutionError("workload result count mismatch")
     for row in rows:
-        if set(row) != {"psnr", "ssim", "lpips"} or any(
+        if set(row) != set(METRICS) or any(
             isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
             for value in row.values()
         ):
@@ -304,7 +346,7 @@ def _failed(suite: str, message: str) -> tuple[float, float, str, dict[str, Any]
     ids = [f"clip-{i + 1:02d}" for i in range(_expected_workloads(suite))]
     return 0.0, 0.0, message, {
         "beat_spec_workload_passes": [
-            {"workload": workload, "metrics": {"psnr": False, "ssim": False, "lpips": False}}
+            {"workload": workload, "metrics": dict.fromkeys(METRICS, False)}
             for workload in ids
         ],
         "beats_reference": 0,
@@ -361,21 +403,11 @@ def evaluate(tree: str) -> tuple[float, float, str, dict[str, Any]]:
         return _failed(suite, "candidate evaluation failed")
     candidate_score = continuous_score(candidate, reference)
     ids = [f"clip-{i + 1:02d}" for i in range(_expected_workloads(suite))]
-    passes = []
-    for workload, cand, ref in zip(ids, candidate, reference):
-        passes.append({
-            "workload": workload,
-            "metrics": {
-                "psnr": bool(cand["psnr"] > ref["psnr"]),
-                "ssim": bool(cand["ssim"] > ref["ssim"]),
-                "lpips": bool(cand["lpips"] < ref["lpips"]),
-            },
-        })
+    passes = [{"workload": workload, "metrics": decisions}
+              for workload, decisions in zip(ids, beat_passes(candidate, reference))]
     beats_reference = int(all(v for row in passes for v in row["metrics"].values()))
     metrics: dict[str, Any] = {
-        "psnr": sum(row["psnr"] for row in candidate) / len(candidate),
-        "ssim": sum(row["ssim"] for row in candidate) / len(candidate),
-        "lpips": sum(row["lpips"] for row in candidate) / len(candidate),
+        **_suite_means(candidate),
         "beat_spec_workload_passes": passes,
         "beats_reference": beats_reference,
         "reference_score": REFERENCE_SCORE,

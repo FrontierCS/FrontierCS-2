@@ -50,6 +50,14 @@ fcs_task(
             "Candidate mean VGG-LPIPS of the predicted future frames over the train clips; lower\n" +
             "  is better."
         ),
+        "psnr_motion": (
+            "Candidate mean PSNR over the motion pixels (see Scoring) of the train clips, in dB;\n" +
+            "  higher is better."
+        ),
+        "lpips_motion": (
+            "Candidate mean VGG-LPIPS over the motion pixels (see Scoring) of the train clips;\n" +
+            "  lower is better."
+        ),
     },
     contexts = {"runtime": "runtime/Dockerfile"},
     source = [

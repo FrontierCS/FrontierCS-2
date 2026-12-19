@@ -25,9 +25,12 @@ RUN /opt/frontier/runtime-python /opt/frontier/install_frontier_pth.py /opt/fron
 ENV HOME=/frontier PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /frontier
 
+# Both images copy the judge from this stage or one built on it, so the maintenance tests
+# (`test_evaluator.py`), which the evaluator never reads, are in none of their layers.
 FROM common AS judge-full
 COPY judge /judge
-RUN /opt/frontier/runtime-python /judge/public_inputs.py /judge/judge_data /judge/public_data
+RUN /opt/frontier/runtime-python /judge/public_inputs.py /judge/judge_data /judge/public_data \
+    && rm /judge/test_evaluator.py
 
 # The final suite is for the final evaluation alone. `states.pth`, `actions.pth` and
 # `seq_lengths.pth` hold every episode in one tensor each and stay.

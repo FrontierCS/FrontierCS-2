@@ -95,6 +95,8 @@ A finished train result has `raw_score` (this submission's score on the train wo
 - `psnr`: Candidate mean PSNR of the predicted future frames over the train clips, in dB; higher is better.
 - `ssim`: Candidate mean SSIM of the predicted future frames over the train clips; higher is better.
 - `lpips`: Candidate mean VGG-LPIPS of the predicted future frames over the train clips; lower is better.
+- `psnr_motion`: Candidate mean PSNR over the motion pixels (see Scoring) of the train clips, in dB; higher is better.
+- `lpips_motion`: Candidate mean VGG-LPIPS over the motion pixels (see Scoring) of the train clips; lower is better.
 - `rejected`, only for a submission the task's rules reject (before or during measurement): it
   scores 0, `metrics` holds only `score_unbounded` and `rejected`, and `rejected` is one of
   `empty`, `too_large`, `malformed`, `forbidden_file_type`, `out_of_scope`, `too_many_files` or
