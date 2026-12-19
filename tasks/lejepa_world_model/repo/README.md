@@ -170,6 +170,8 @@ With `y_hat` the least-squares affine fit of `y` from `x`:
 R^2(x -> y) = 1 - sum((y - y_hat)^2) / sum((y - mean(y, axis=0))^2).
 ```
 
+The fit is solved in float64 on centred `x` and `y`, so `R^2` lies in `[0, 1]` up to rounding.
+
 Per workload `w`: `a_w = clip(r2_zh_w, 0, 1)` (fit of `h` from `z`, `h_hat = A z + b`),
 `b_w = clip(r2_hz_w, 0, 1)` (reverse fit), and
 

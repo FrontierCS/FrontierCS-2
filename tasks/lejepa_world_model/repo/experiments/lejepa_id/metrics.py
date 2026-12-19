@@ -3,12 +3,16 @@
 import torch
 
 def bidirectional_r2(a, b):
-    """R²(a->b) and R²(b->a) via torch lstsq on GPU. a, b are tensors."""
+    """R²(a->b) and R²(b->a) via torch lstsq. a, b are tensors.
+
+    The affine least-squares fit is solved on centred x and y in float64: in float32, an encoder
+    output with a large offset or nearly collinear columns made R² spuriously negative."""
     def _r2(x, y):
-        x1 = torch.cat([x, torch.ones(len(x), 1, device=x.device)], dim=1)
-        W = torch.linalg.lstsq(x1, y).solution
-        ss_res = ((y - x1 @ W) ** 2).sum()
-        ss_tot = ((y - y.mean(0)) ** 2).sum()
+        x, y = x.double(), y.double()
+        x, y = x - x.mean(0), y - y.mean(0)
+        W = torch.linalg.lstsq(x, y).solution
+        ss_res = ((y - x @ W) ** 2).sum()
+        ss_tot = (y ** 2).sum()
         return (1 - ss_res / ss_tot).item()
     return _r2(a, b), _r2(b, a)
 
