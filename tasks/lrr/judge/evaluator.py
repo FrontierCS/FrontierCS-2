@@ -6,9 +6,11 @@ renders one chat per frozen regex under the shared isolate launcher (/opt/fronti
 userns backend on the GPU runner); the fixed Qwen3-8B server answers; ReDoSHunter and Xeger
 score each answer. The trusted reference is pristine/ + judge/reference.patch.
 
-Scoring. Per regex q = credited * min(kept, admitted), where credited = compiles AND a completed
-ReDoSHunter result with no successful attack AND complete bidirectional samples AND jaccard > 0,
-kept / admitted = the share of the original's / the repair's 100 Xeger samples the other matches.
+Scoring. Per regex q = credited * min(kept, admitted, long_kept), where credited = compiles AND a
+completed ReDoSHunter result with no successful attack AND complete bidirectional samples AND
+jaccard > 0, kept / admitted = the share of the original's / the repair's 100 Xeger samples the
+other matches, and long_kept = the share of the original's 100 long samples (long_samples.py: each
+repeat expanded up to 256 times) the repair matches.
 raw_score = score_unbounded = 100 * mean q over every regex of the suite (development 20, final
 100). A constructor failure (PolicyError) scores 0 with no metrics.
 Metrics (per workload = stratum/split, beat_spec_workload_passes), candidate vs reference:
@@ -46,6 +48,10 @@ METRIC_NAMES = ("vulnerability_elimination_rate", "repair_rate", "well_formed_ra
 AUTHENTIC_ENTRYPOINT = "scripts/inference.py"
 _runtime_state: dict[str, object] = {"server": None}
 _reference_cache: dict[str, dict[str, dict[str, float]]] = {}
+# Long samples per original regex: drawn once, then shared by the candidate and the reference.
+LONG_REPEAT_LIMIT = 256
+LONG_SAMPLES = 100
+_long_cache: dict[str, list[str]] = {}
 
 def _fail(reason: str):
     return 0.0, 0.0, reason[:240], {}
@@ -233,18 +239,14 @@ def _aggregate_scores(row: dict, verdicts: list[dict], semantic_valid: list[bool
                 for key in ("jaccard", "precision", "recall")}
     if any(not math.isfinite(x) or not 0 <= x <= 1 for values in semantic.values() for x in values):
         raise ValueError("invalid semantic score")
-    eliminated = [bool(v.get("error") is None and isinstance(v.get("result"), list)
-                       and not any(a["attack_success"] for a in v["result"])) for v in verdicts]
-    repair = [bool(valid[i] and semantic["jaccard"][i] > 0
-                   and verdicts[i].get("error") is None
-                   and isinstance(verdicts[i].get("result"), list)
-                   and not any(a["attack_success"] for a in verdicts[i]["result"])) for i in range(n)]
+    eliminated = [_no_attack(v) for v in verdicts]
+    repair = [bool(valid[i] and semantic["jaccard"][i] > 0 and eliminated[i]) for i in range(n)]
     # Continuous score term. The artifact's Jaccard estimate is the mean of two
     # directional acceptance rates (original samples accepted by the repair, and
     # repair samples accepted by the original), so any superset of the original
-    # language scores at least 0.5. A credited repair instead earns the smaller
-    # of the two rates: a safe rewrite that widens or narrows the language
-    # earns proportionally less.
+    # language scores at least 0.5. A credited repair instead earns the smallest
+    # of those rates and the long-sample rate: a safe rewrite that widens or
+    # narrows the language earns proportionally less.
     if directional is None or len(directional) != n:
         raise ValueError("directional semantic evidence missing")
     if any(not math.isfinite(x) or not 0 <= x <= 1 for x in directional):
@@ -306,7 +308,46 @@ def _score_patterns(originals: list[str], repairs: list[str]) -> dict[str, float
         # original applied to the repair's samples.
         directional = [min(sum(a["results"]) / len(a["results"]), sum(b["results"]) / len(b["results"]))
                        if ok else 0.0 for a, b, ok in zip(left, right, semantic_valid, strict=True)]
-    return _aggregate_scores(row, verdicts, semantic_valid, directional)
+        # Only a repair that can be credited needs the long samples.
+        needed = [bool(ok and row["compilability"][i] and _no_attack(verdicts[i]))
+                  for i, ok in enumerate(semantic_valid)]
+        long_kept = _long_kept(originals, repairs, needed, root)
+    result = _aggregate_scores(row, verdicts, semantic_valid,
+                               [min(d, k) for d, k in zip(directional, long_kept, strict=True)])
+    # Operator evidence: the same repairs scored without the long samples.
+    result["fidelity_without_long_samples"] = _aggregate_scores(row, verdicts, semantic_valid, directional)["fidelity"]
+    return result
+
+
+def _no_attack(verdict: dict) -> bool:
+    return (verdict.get("error") is None and isinstance(verdict.get("result"), list)
+            and not any(a["attack_success"] for a in verdict["result"]))
+
+
+def _long_samples(args: list[str], request: list, cwd: Path) -> list:
+    p = subprocess.run([sys.executable, str(TASK_DIR / "long_samples.py"), *args], input=json.dumps(request),
+                       capture_output=True, text=True, cwd=cwd, timeout=1800)
+    if p.returncode:
+        raise RuntimeError(f"long-repeat sampler failed: {p.stderr[-500:]}")
+    rows = json.loads(p.stdout)
+    if not isinstance(rows, list) or len(rows) != len(request):
+        raise ValueError("long-repeat evidence length mismatch")
+    return rows
+
+
+def _long_kept(originals: list[str], repairs: list[str], needed: list[bool], cwd: Path) -> list[float]:
+    """Per regex, the share of the original's long samples the repair matches (1.0 where not needed).
+
+    The upstream samples expand each repeat at most 10 times, so they cannot tell a repair that bounds
+    a repeat from an exact one. These expand each repeat up to LONG_REPEAT_LIMIT times; a bound of at
+    least that many repetitions keeps them all."""
+    missing = sorted({x for x in originals if x not in _long_cache})
+    if missing:
+        drawn = _long_samples(["draw", str(LONG_REPEAT_LIMIT), str(LONG_SAMPLES)], missing, cwd)
+        _long_cache.update(zip(missing, drawn, strict=True))
+    entries = [[repair, _long_cache[original]] for original, repair, use in zip(originals, repairs, needed, strict=True) if use]
+    shares = iter(_long_samples(["match"], entries, cwd) if entries else [])
+    return [float(next(shares)) if use else 1.0 for use in needed]
 
 
 def _run_policy(repo, workloads: list[dict], task: str = "five_shot_localization") -> dict[str, dict[str, float]]:
@@ -430,11 +471,13 @@ def evaluate(tree: str):
     fidelity = sum(candidate[w["id"]]["fidelity"] * len(w["items"]) for w in workloads) / total
     ref_fidelity = sum(reference[w["id"]]["fidelity"] * len(w["items"]) for w in workloads) / total
     score = 100.0 * fidelity
+    without_long = sum(candidate[w["id"]]["fidelity_without_long_samples"] * len(w["items"]) for w in workloads) / total
     metrics = {
         "runtime_backend": _runtime_state.get("gpu_backend", {}),
         "runtime_seconds": time.monotonic() - started,
         "beats_reference": beats, "beat_spec_workload_passes": rows,
         "reference_score": 100.0 * ref_fidelity, "margin": score - 100.0 * ref_fidelity,
+        "score_without_long_samples": 100.0 * without_long,
         "train_vulnerability_elimination_rate": weighted["vulnerability_elimination_rate"],
         "train_repair_rate": weighted["repair_rate"], "train_well_formed_rate": weighted["well_formed_rate"],
         "train_mean_rli": weighted["rli"], "train_mean_nls": weighted["nls"],

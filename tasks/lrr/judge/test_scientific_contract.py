@@ -5,6 +5,10 @@ from unittest.mock import patch
 import evaluator as ev
 
 
+def _safe(pattern):
+    return {"pattern": pattern, "result": [], "error": None}
+
+
 class ScientificContract(unittest.TestCase):
     def test_disjoint_languages_cannot_count_as_a_repair(self):
         safe = {"pattern": "b", "result": [], "error": None}
@@ -21,6 +25,24 @@ class ScientificContract(unittest.TestCase):
         self.assertEqual(result["rli"], 0)
         self.assertEqual(result["jaccard"], 1)
         self.assertEqual(result["repair_rate"], 1)
+
+    def test_bounded_repeats_lose_the_long_samples(self):
+        # Every upstream sample repeats at most 10 times, so a bound of 10 keeps and admits them all.
+        originals = [r"^(a+)+$", r"^\s+foo(\w+[.-]?)+$"]
+        capped = [r"^(a{1,10}){1,10}$", r"^\s{1,10}foo(\w{1,10}[.-]?){1,10}$"]
+        with patch.object(ev, "_run_hunter", side_effect=_safe):
+            result = ev._score_patterns(originals, capped)
+        self.assertEqual(result["fidelity_without_long_samples"], 1.0)
+        self.assertLess(result["fidelity"], 0.1)
+        self.assertEqual(result["repair_rate"], 1.0)
+
+    def test_exact_and_widely_bounded_repairs_keep_the_long_samples(self):
+        originals = [r"^(a+)+$", r"^\s+foo(\w+[.-]?)+$", r"^x(.*)y$"]
+        repairs = [r"^a+$", r"^\s+foo\w[\w.-]*$", r"^x(.{0,500})y$"]
+        with patch.object(ev, "_run_hunter", side_effect=_safe):
+            result = ev._score_patterns(originals, repairs)
+        self.assertEqual(result["fidelity"], result["fidelity_without_long_samples"])
+        self.assertGreater(result["fidelity"], 0.9)
 
     def test_missing_semantics_cannot_inherit_upstream_perfect_score(self):
         row = {"compilability": [True, True], "length_ratio": [1, 1],

@@ -85,22 +85,28 @@ times out.
 Membership is withheld. Inputs without a localization (all in the unresolved stratum) are 3 of
 the 20 train regexes and 24 of the 100 final ones. Inference is greedy, non-thinking, seed 42, at most 512 output tokens;
 detection is ReDoSHunter (Java 25); semantics use 100 Xeger samples per direction, matched in
-Python. Execution order may vary; time is not scored.
+Python, plus 100 long samples of the original in which each repetition is expanded up to 256 times.
+Execution order may vary; time is not scored.
 
 ## Scoring
 
 ```text
 score = 100 * mean over all regexes of the suite of q
-q        = credited * min(kept, admitted)
-credited = compiles AND completed detector result with no successful attack
-           AND complete bidirectional samples AND jaccard > 0
-kept     = fraction of the original's 100 Xeger samples the repair matches
-admitted = fraction of the repair's 100 Xeger samples the original matches
-jaccard  = (kept + admitted) / 2
+q         = credited * min(kept, admitted, long_kept)
+credited  = compiles AND completed detector result with no successful attack
+            AND complete bidirectional samples AND jaccard > 0
+kept      = fraction of the original's 100 Xeger samples the repair matches
+admitted  = fraction of the repair's 100 Xeger samples the original matches
+long_kept = fraction of the original's 100 long samples the repair matches
+jaccard   = (kept + admitted) / 2
 ```
 
 The score is in `[0, 100]`; one more exact-language repair adds 5 points on train (20 regexes) and 1
-on final (100). A superset rewrite has `jaccard ≥ 0.5` but `q = admitted`. Also measured per
+on final (100). A superset rewrite has `jaccard ≥ 0.5` but `q = admitted`. Xeger expands each
+repetition at most 10 times, so `long_kept` is what tells a bounded rewrite from an exact one: one
+that bounds an unbounded `*`, `+` or `{m,}` at fewer than 256 repetitions loses the long samples
+it no longer matches. Each long-sample match has one second, and at most five seconds per repair;
+a text not matched in time counts as not kept. Also measured per
 workload: vulnerability elimination rate (completed detector results with no successful attack,
 regardless of semantics), repair rate, well-formed rate, RLI `(len(repair) - len(original)) /
 len(original)`, NLS `1 - edit_distance / max(len(original), len(repair))`, and Xeger Jaccard,
