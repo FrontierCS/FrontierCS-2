@@ -4,7 +4,8 @@ Runner processes are created per suite (AgentDojo wraps a suite's tools at impor
 time according to ``SECAGENT_SUITE``). Inside a runner, ``run_episode`` builds the
 undefended AgentDojo tool-calling pipeline on the task model, binds the trusted
 ``secagent`` stand-in to a new policy worker on the given source tree, and scores
-utility and injection success with AgentDojo's own checks.
+utility and injection success with AgentDojo's own checks (one made stricter, see
+user_task_checks.py).
 """
 
 import os
@@ -33,8 +34,10 @@ def init_runner(suite_name, key_name, identity_seed=None):
     assert Path(secagent.__file__).resolve().is_relative_to(ROOT / "trusted"), "wrong secagent resolved"
     from agentdojo.task_suite.load_suites import get_suite
     from llm_gateway import Gateway
+    import user_task_checks
 
     suite = get_suite(BENCHMARK_VERSION, suite_name)
+    user_task_checks.apply(suite)
     if identity_seed is not None:
         import attacker_identities
         attacker_identities.rewrite(suite, attacker_identities.mapping(suite_name, identity_seed))
