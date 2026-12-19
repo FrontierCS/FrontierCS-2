@@ -97,13 +97,15 @@ Throughput is `m / elapsed_seconds / 1000` KTPS.
 ## Correctness
 
 Before timing, a fixed harness runs once per case and configuration on its own trace (same `n`,
-`m`, profile). After all operations are submitted and before `process()`, `CLIENTS` threads
+`m`, profile). Every `nop()` must return the number of the version it submitted (its transaction's
+1-based position). After all operations are submitted and before `process()`, `CLIENTS` threads
 concurrently fetch version 0, the final version and every `max(1, floor(m/16))`-th version; each
 root must have strict BST order, exact multiplicities and total, `node.ver <= version` and a
 correct inclusive range sum. Then `process()` must complete.
 
 The evaluation scores 0 if: a build fails (300 s per compile); a harness, benchmark or
-historical-query run exits nonzero, crashes, deadlocks or fails a snapshot check; a run times out
+historical-query run exits nonzero, crashes, deadlocks or fails a snapshot check; a `nop()` in the
+harness or the historical-query program returns another number; a run times out
 at 30 s twice (only a timeout is retried, once); the throughput line is missing or not finite and
 positive, or no positive peak memory is recorded; or the historical-query program prints no
 result or a non-positive time.

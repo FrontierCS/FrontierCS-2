@@ -92,10 +92,12 @@ int main(int argc, char** argv) {
 
   treap::node_ptr root = treap::build_parallel(initial.size(), initial.data());
   treap::scheduler engine(thread_count, ops.size(), block_size, root);
-  for (const Op& op : ops) {
+  bool nop_version_ok = true;
+  for (size_t i = 0; i < ops.size(); ++i) {
+    const Op& op = ops[i];
     if (op.type == 1) engine.insert_elem(op.key);
     else if (op.type == 2) engine.delete_elem(op.key);
-    else engine.nop();
+    else if (engine.nop() != i + 1) nop_version_ok = false;
   }
   std::map<uint64_t, uint64_t> expected;
   for (uint64_t k : initial) expected[k]++;
@@ -149,6 +151,10 @@ int main(int argc, char** argv) {
     return 1;
   }
   engine.process();
+  if (!nop_version_ok) {
+    std::cerr << "nop() did not return the version it submitted\n";
+    return 1;
+  }
   std::cout << "correct\n";
   return 0;
 }

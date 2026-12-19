@@ -70,17 +70,18 @@ int main(int argc, char** argv) {
 
   treap::node_ptr root = treap::build_parallel(n, elems.data());
   treap::scheduler engine(num_threads, m, batch_size, root);
+  bool nop_version_ok = true;
   for (size_t i = 0; i < m; ++i) {
     switch (txs[i].type) {
-      case 0: engine.nop(); break;
+      case 0: nop_version_ok &= engine.nop() == i + 1; break;
       case 1: engine.insert_elem(txs[i].arg0); break;
       case 2: engine.delete_elem(txs[i].arg0); break;
       default: return 2;
     }
   }
   engine.process();
-  if (engine.last_version() != m) {
-    std::cerr << "unexpected last version\n";
+  if (engine.last_version() != m || !nop_version_ok) {
+    std::cerr << "unexpected last version or nop() version\n";
     return 3;
   }
 
