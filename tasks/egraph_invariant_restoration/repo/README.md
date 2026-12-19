@@ -117,9 +117,16 @@ A process's congruence-maintenance time is its `Apply` + `Rebuild` seconds. Do n
 
 The evaluation scores 0 if any of these happens:
 - the release build fails or exceeds 240 s, or a test binary cannot be identified uniquely;
-- one of the three guards (`frontier_invariants_and_extraction`, `frontier_analysis_propagation`,
-  `frontier_explanations`: canonicalization and extraction, analysis propagation, explanations) or
-  upstream `simple_tests` fails;
+- one of the six guards or upstream `simple_tests` fails. The guards are
+  `frontier_invariants_and_extraction`, `frontier_analysis_propagation` and `frontier_explanations`
+  (canonicalization and extraction, analysis propagation, explanations), and
+  `frontier_chained_congruence`, `frontier_random_congruence` and
+  `frontier_saturation_invariants`. The last three build e-graphs over nullary, unary, binary,
+  ternary and variadic operators, with and without an analysis and explanations. They check after
+  every rebuild that the e-classes are exactly the congruence closure of the unions, including
+  congruences several parent levels up, cycles, and several unions pending at once. They also check
+  every invariant above, and that explanations start and end at the requested terms and check
+  against the unions' rules;
 - any guard or workload invocation, including every repeated timed one, exits non-zero, panics,
   fails an assertion, or does not print exactly one passing named test;
 - a workload process prints no, two or a malformed `Runner report`, or a negative or non-finite

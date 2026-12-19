@@ -7,7 +7,7 @@ reference runs under the shared isolate launcher (isolate.run: no judge files, c
 no network, private disk): a build instance returns the three test binaries, a guard instance
 runs one guard, and each timed sample is one instance whose judge-written driver repeats the
 workload process and times each invocation with the judge's wall clock, as before. Both pass
-three invariant guards and simple_tests, then are timed in nine paired samples per workload
+six invariant guards and simple_tests, then are timed in nine paired samples per workload
 (after one warm-up).
 
 Score: G_C = geomean over the active workloads of the candidate's median wall-clock seconds;
@@ -191,6 +191,267 @@ fn frontier_explanations() {
     let proof = runner.explain_equivalence(&start, &end).get_flat_strings();
     assert!(!proof.is_empty());
 }
+
+// The guards below check rebuild against a naive congruence closure, through the public API.
+fn frontier_rng(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+// Each class holds the set of `nK` leaves below it, so a merge must reach every ancestor.
+#[derive(Default)]
+struct LeafBits;
+fn leaf_bits(node: &SymbolLang, data: impl Fn(Id) -> u64) -> u64 {
+    let own = match node.op.as_str().strip_prefix('n') {
+        Some(k) if node.children.is_empty() => 1u64 << k.parse::<u32>().unwrap(),
+        _ => 0,
+    };
+    node.children.iter().fold(own, |bits, child| bits | data(*child))
+}
+impl Analysis<SymbolLang> for LeafBits {
+    type Data = u64;
+    fn make(egraph: &mut EGraph<SymbolLang, Self>, node: &SymbolLang, _id: Id) -> u64 {
+        leaf_bits(node, |child| egraph[child].data)
+    }
+    fn merge(&mut self, to: &mut u64, from: u64) -> DidMerge {
+        let before = *to;
+        *to |= from;
+        DidMerge(*to != before, from != *to)
+    }
+}
+
+trait FrontierAnalysis: Analysis<SymbolLang> + Default + 'static {
+    fn check_data(_g: &EGraph<SymbolLang, Self>) {}
+}
+impl FrontierAnalysis for () {}
+impl FrontierAnalysis for LeafBits {
+    fn check_data(g: &EGraph<SymbolLang, Self>) {
+        for class in g.classes() {
+            let made = class.nodes.iter().fold(0, |bits, node| bits | leaf_bits(node, |id| g[id].data));
+            assert_eq!(class.data, made, "analysis data of {} is not at its fixpoint", class.id);
+        }
+    }
+}
+
+// After rebuild: clean; canonical class and child IDs; no e-node in two classes; lookup finds each
+// e-node in its own class; analysis data at its fixpoint.
+fn frontier_check_invariants<N: FrontierAnalysis>(g: &EGraph<SymbolLang, N>) {
+    assert!(g.clean, "rebuild left the e-graph unclean");
+    let mut owner: std::collections::HashMap<&SymbolLang, Id> = Default::default();
+    for class in g.classes() {
+        assert_eq!(class.id, g.find(class.id), "non-canonical e-class id");
+        for node in &class.nodes {
+            assert!(node.all(|child| child == g.find(child)), "non-canonical child in {:?}", node);
+            let other = *owner.entry(node).or_insert(class.id);
+            assert_eq!(other, class.id, "congruent e-nodes in two e-classes: {:?}", node);
+            assert_eq!(g.lookup(node.clone()), Some(class.id), "lookup disagrees for {:?}", node);
+        }
+    }
+    N::check_data(g);
+}
+
+// Hash-consed terms over the e-graph: term t has e-class ids[t] (an uncanonical id with
+// explanations, so proofs can name it).
+struct FrontierTerms { nodes: Vec<SymbolLang>, ids: Vec<Id>, text: Vec<String> }
+
+impl FrontierTerms {
+    fn new() -> Self { FrontierTerms { nodes: vec![], ids: vec![], text: vec![] } }
+
+    fn add<N: Analysis<SymbolLang>>(&mut self, g: &mut EGraph<SymbolLang, N>, op: &str, children: &[usize]) -> usize {
+        let node = SymbolLang::new(op, children.iter().map(|&c| Id::from(c)).collect());
+        if let Some(t) = self.nodes.iter().position(|n| *n == node) { return t; }
+        let enode = SymbolLang::new(op, children.iter().map(|&c| self.ids[c]).collect());
+        let id = if g.are_explanations_enabled() { g.add_uncanonical(enode) } else { g.add(enode) };
+        let text = if children.is_empty() { op.to_string() } else {
+            let args: Vec<&str> = children.iter().map(|&c| self.text[c].as_str()).collect();
+            format!("({} {})", op, args.join(" "))
+        };
+        self.nodes.push(node);
+        self.ids.push(id);
+        self.text.push(text);
+        self.nodes.len() - 1
+    }
+
+    // The congruence closure of `unions` over these terms, as a root term for each term.
+    fn closure(&self, unions: &[(usize, usize)]) -> Vec<usize> {
+        fn find(parent: &mut [usize], mut x: usize) -> usize {
+            while parent[x] != x { parent[x] = parent[parent[x]]; x = parent[x]; }
+            x
+        }
+        let mut parent: Vec<usize> = (0..self.nodes.len()).collect();
+        for &(a, b) in unions {
+            let (ra, rb) = (find(&mut parent, a), find(&mut parent, b));
+            parent[ra] = rb;
+        }
+        loop {
+            let mut changed = false;
+            let mut seen: std::collections::HashMap<(Symbol, Vec<usize>), usize> = Default::default();
+            for t in 0..self.nodes.len() {
+                let children = self.nodes[t].children.iter().map(|&c| find(&mut parent, usize::from(c))).collect();
+                let u = *seen.entry((self.nodes[t].op, children)).or_insert(t);
+                let (rt, ru) = (find(&mut parent, t), find(&mut parent, u));
+                if rt != ru { parent[rt] = ru; changed = true; }
+            }
+            if !changed { break; }
+        }
+        (0..self.nodes.len()).map(|t| find(&mut parent, t)).collect()
+    }
+
+    // The e-graph's classes are exactly the congruence closure's.
+    fn check_classes<N: Analysis<SymbolLang>>(&self, g: &EGraph<SymbolLang, N>, unions: &[(usize, usize)]) {
+        let roots = self.closure(unions);
+        let mut class_of: std::collections::HashMap<usize, Id> = Default::default();
+        let mut root_of: std::collections::HashMap<Id, usize> = Default::default();
+        for t in 0..self.nodes.len() {
+            let class = g.find(self.ids[t]);
+            assert_eq!(*class_of.entry(roots[t]).or_insert(class), class,
+                       "a congruence was missed: {} is not with its congruent terms", self.text[t]);
+            assert_eq!(*root_of.entry(class).or_insert(roots[t]), roots[t],
+                       "{} was merged without a union or congruence requiring it", self.text[t]);
+        }
+        assert_eq!(g.number_of_classes(), root_of.len(), "e-classes that hold no term");
+    }
+}
+
+fn frontier_egraph<N: FrontierAnalysis>(explain: bool) -> EGraph<SymbolLang, N> {
+    if explain { EGraph::default().with_explanations_enabled() } else { EGraph::default() }
+}
+
+// Six levels of f, with binary g and ternary h above each, over leaves a and b, and a cycle
+// f(c) = c: one union at the bottom must merge every level in one rebuild.
+fn frontier_chain<N: FrontierAnalysis>(explain: bool) {
+    let mut g = frontier_egraph::<N>(explain);
+    let mut terms = FrontierTerms::new();
+    let (a, b, c) = (terms.add(&mut g, "n0", &[]), terms.add(&mut g, "n1", &[]), terms.add(&mut g, "n2", &[]));
+    let (mut x, mut y) = (a, b);
+    let mut tops = vec![];
+    for _ in 0..6 {
+        x = terms.add(&mut g, "f", &[x]);
+        y = terms.add(&mut g, "f", &[y]);
+        let (gx, gy) = (terms.add(&mut g, "g", &[x, c]), terms.add(&mut g, "g", &[y, c]));
+        tops.push((terms.add(&mut g, "h", &[gx, x, a]), terms.add(&mut g, "h", &[gy, y, b])));
+    }
+    terms.add(&mut g, "k", &[]);
+    g.rebuild();
+    terms.check_classes(&g, &[]);
+    let fc = terms.add(&mut g, "f", &[c]);
+    let unions = [(a, b), (fc, c)];
+    for &(l, r) in &unions { g.union(terms.ids[l], terms.ids[r]); }
+    g.rebuild();
+    frontier_check_invariants(&g);
+    terms.check_classes(&g, &unions);
+    let (l, r) = tops[5];
+    assert_eq!(g.find(terms.ids[l]), g.find(terms.ids[r]));
+}
+
+#[test]
+fn frontier_chained_congruence() {
+    for explain in [false, true] {
+        frontier_chain::<()>(explain);
+        frontier_chain::<LeafBits>(explain);
+    }
+}
+
+// Random terms over nullary, unary, binary, ternary and variadic operators, merged by growing
+// batches of unions (cycles included) with terms added between rebuilds. With explanations,
+// proofs between equal terms must start and end at those terms and check against the unions.
+fn frontier_random<N: FrontierAnalysis>(seed: u64, explain: bool) {
+    let mut state = seed;
+    let mut g = frontier_egraph::<N>(explain);
+    let mut terms = FrontierTerms::new();
+    let mut unions: Vec<(usize, usize)> = vec![];
+    let mut rules: Vec<Rewrite<SymbolLang, N>> = vec![];
+    for round in 0..8u64 {
+        for _ in 0..40 {
+            let n = terms.nodes.len() as u64;
+            let kind = if n < 6 { 0 } else { frontier_rng(&mut state) % 6 };
+            let arity = [0, 1, 1, 2, 3, frontier_rng(&mut state) % 4][kind as usize];
+            let kids: Vec<usize> = (0..arity).map(|_| (frontier_rng(&mut state) % n) as usize).collect();
+            let leaf = format!("n{}", frontier_rng(&mut state) % 6);
+            let op = [leaf.as_str(), "f", "u", "g", "h", "list"][kind as usize];
+            terms.add(&mut g, op, &kids);
+        }
+        for _ in 0..1 + frontier_rng(&mut state) % (3 + round) {
+            let n = terms.nodes.len() as u64;
+            let (x, y) = ((frontier_rng(&mut state) % n) as usize, (frontier_rng(&mut state) % n) as usize);
+            unions.push((x, y));
+            if explain {
+                let name = format!("u{}", unions.len());
+                let l: Pattern<SymbolLang> = terms.text[x].parse().unwrap();
+                let r: Pattern<SymbolLang> = terms.text[y].parse().unwrap();
+                g.union_instantiations(&l.ast, &r.ast, &Default::default(), name.clone());
+                rules.push(Rewrite::new(name, l, r).unwrap());
+            } else {
+                g.union(terms.ids[x], terms.ids[y]);
+            }
+        }
+        g.rebuild();
+        frontier_check_invariants(&g);
+        terms.check_classes(&g, &unions);
+        if explain {
+            let roots = terms.closure(&unions);
+            let mut proofs = 0;
+            for t in 0..terms.nodes.len() {
+                for u in t + 1..terms.nodes.len() {
+                    if roots[t] != roots[u] || proofs == 12 || frontier_rng(&mut state) % 4 != 0 { continue; }
+                    proofs += 1;
+                    let mut proof = g.explain_id_equivalence(terms.ids[t], terms.ids[u]);
+                    let flat = proof.make_flat_explanation().clone();
+                    assert_eq!(flat[0].remove_rewrites().to_string(), terms.text[t], "a proof starts elsewhere");
+                    assert_eq!(flat[flat.len() - 1].remove_rewrites().to_string(), terms.text[u], "a proof ends elsewhere");
+                    proof.check_proof(&rules);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn frontier_random_congruence() {
+    for seed in 0..6 {
+        for explain in [false, true] {
+            frontier_random::<()>(seed, explain);
+            frontier_random::<LeafBits>(seed, explain);
+        }
+    }
+}
+
+// Equality saturation through Runner: every iteration starts from a rebuilt e-graph whose
+// invariants must hold, and the result must contain a known equal expression.
+fn frontier_saturate<N: FrontierAnalysis>(explain: bool) {
+    let rules: Vec<Rewrite<SymbolLang, N>> = vec![
+        rewrite!("comm-g"; "(g ?a ?b)" => "(g ?b ?a)"),
+        rewrite!("assoc-g"; "(g ?a (g ?b ?c))" => "(g (g ?a ?b) ?c)"),
+        rewrite!("dist"; "(h ?a (g ?b ?c) ?d)" => "(g (h ?a ?b ?d) (h ?a ?c ?d))"),
+        rewrite!("f-g"; "(f (g ?a ?b))" => "(g (f ?a) (f ?b))"),
+        rewrite!("ff"; "(f (f ?a))" => "?a"),
+    ];
+    let start: RecExpr<SymbolLang> = "(h n0 (g n1 (g (f (f n2)) (g n3 n6))) (f (g n4 n5)))".parse().unwrap();
+    let goal: RecExpr<SymbolLang> =
+        "(g (g (h n0 n6 (f (g n4 n5))) (h n0 n1 (f (g n4 n5)))) (g (h n0 n3 (f (g n5 n4))) (h n0 n2 (g (f n4) (f n5)))))".parse().unwrap();
+    let mut runner: Runner<SymbolLang, N> = Runner::default();
+    if explain { runner = runner.with_explanations_enabled(); }
+    let mut runner = runner
+        .with_iter_limit(10).with_node_limit(50_000).with_scheduler(SimpleScheduler)
+        .with_hook(|r| { frontier_check_invariants(&r.egraph); Ok(()) })
+        .with_expr(&start)
+        .run(&rules);
+    frontier_check_invariants(&runner.egraph);
+    let root = runner.egraph.find(runner.roots[0]);
+    assert_eq!(runner.egraph.lookup_expr(&goal).map(|id| runner.egraph.find(id)), Some(root), "saturation lost an equality");
+    if explain { runner.explain_equivalence(&start, &goal).check_proof(&rules); }
+}
+
+#[test]
+fn frontier_saturation_invariants() {
+    for explain in [false, true] {
+        frontier_saturate::<()>(explain);
+        frontier_saturate::<LeafBits>(explain);
+    }
+}
 '''
 # The fixed upstream harness (src/test.rs, src/run.rs; outside the editable surface)
 # prints exactly one Runner report per workload process. Its Apply and Rebuild
@@ -291,7 +552,8 @@ def _prepare_tree(tree, deadline):
         (directory / target).chmod(0o755)
         binaries[target] = directory
     for name in ("frontier_invariants_and_extraction", "frontier_analysis_propagation",
-                 "frontier_explanations"):
+                 "frontier_explanations", "frontier_chained_congruence",
+                 "frontier_random_congruence", "frontier_saturation_invariants"):
         guard = ("guard", "frontier_correctness", name)
         _, procs = _invoke(binaries, guard, deadline)
         _require_one_test(procs[0], name)

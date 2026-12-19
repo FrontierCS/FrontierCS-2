@@ -42,7 +42,7 @@ WORKDIR /frontier
 FROM common AS judge
 COPY judge /judge
 COPY eval/evaluator.py /judge/evaluator.py
-RUN echo "761a895ef41fc19775df5bc190673c7210ccf12a5f584f037a2857efeaebf712  /judge/evaluator.py" | sha256sum --check --strict -
+RUN echo "6e5ba1bccf8cc5b8cccd1d41cc2dabe93f0e7e27513ac6954f21ff839aa49454  /judge/evaluator.py" | sha256sum --check --strict -
 
 FROM common
 COPY --chmod=a+rX,a-w --from=judge /judge /opt/frontier/task
