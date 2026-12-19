@@ -65,6 +65,10 @@ occurrences of one `Var` are the same argument. If `learn_constants` is false, e
 is `Some(n)`, a candidate has at most `n` distinct holes. The fixed wrapper checks both rules after
 the body returns; in the benchmark `learn_constants` is true and `max_arity` is `Some(2)`.
 Candidates must be valid inputs to the fixed `size`, `deduplicate`, `rewrites` and `libs` methods.
+`rewrites` and `libs` name the library built from the candidate at position `i` of the
+deduplicated set `l<i>`, counting from 0 again in each round. If round 2 picks a library whose
+name round 1 already used, the fixed pipeline discards round 2 and reports the result after
+round 1: keeping both would leave the round-1 calls bound to the round-2 body.
 `co_occurrences.may_co_occur(a, b)` (symmetric, not generally reflexive or transitive) says
 whether two e-classes can occur in one extracted program.
 

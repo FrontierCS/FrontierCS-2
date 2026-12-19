@@ -654,11 +654,20 @@ where
         }
 
         for round in 1..self.rounds {
+            let previous_exprs = current_exprs.clone();
             let round_res = self.experiment.run(current_exprs, &mut writer);
 
             rc = round_res.final_expr.into();
 
             let ls = plumbing::libs(rc.as_ref());
+            // Each round names its libraries after candidate positions, so a later round can
+            // reuse a name that the programs still call with an earlier body. Merging would
+            // keep only one body and leave the program invalid, so such a round is discarded.
+            if ls.keys().any(|lib| libs.contains_key(lib)) {
+                log::warn!("round {} reused a library name; its result is discarded", round + 1);
+                current_exprs = previous_exprs;
+                continue;
+            }
             libs.extend(ls);
             current_exprs = plumbing::exprs(rc.as_ref());
             current_rewrites.extend(round_res.rewrites);
