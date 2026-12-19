@@ -44,7 +44,14 @@ smaller than `points->n`, equal for two core points exactly when they are connec
 core points with consecutive Euclidean distances at most `params->m_epsilon`; `-1` for every
 non-core point. The retained code then assigns border memberships and writes the output.
 
-The judge builds with `cd code && make clean && make OPENMP=1 -j8` and runs every execution as
+The judge compiles your `code/DBSCAN.C` as the Makefile does (`make OPENMP=1 DBSCAN.o`) and links
+it after its own build of everything else: the other three objects and the starter's
+`code/DBSCAN.C`, which calls your hook. Of your object only the hook is visible to the rest of the
+program, so the retained code is the starter's, at the same addresses, whatever your files hold.
+The hook's inputs are read-only: the grids, `isCoreGrid`, the core markers, the parameters and the
+neighbour lists that core detection cached. A cached list that the hook changed is put back before
+border assignment, inside the timed call; a change to any other input ends the run. The judge runs
+every execution as
 
 ```text
 OMP_NUM_THREADS=8 OMP_PROC_BIND=true OMP_PLACES=cores ./DBSCAN -eps <epsilon> -minpts <minPts> -r 1 -o <output> <input>
@@ -117,6 +124,8 @@ large (six in train, twelve in final), `elapsed_seconds` is strictly lower: `C_w
 no compensation across workloads.
 
 ## Running locally
+
+The Makefile builds the same program in one link, without the judge's checks around the hook:
 
 ```sh
 cd /workspace/repo/code && make clean && make OPENMP=1 -j8

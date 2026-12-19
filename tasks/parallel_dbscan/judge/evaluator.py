@@ -469,25 +469,73 @@ def check_tree(tree, pristine, changes):
     return None
 
 
-def _build(repo: Path):
-    # The upstream Makefile compiles the retained code/DBSCANTime.C entrypoint
-    # into the DBSCAN CLI. Refuse any tree in which that authentic spine is gone.
+# The retained code is built by the judge from the starter, with hook_guard.inc in place of the
+# hook's stub, into page-aligned text, read-only data, data and bss sections linked ahead of the
+# submission: its code and static data keep their offsets within their pages, down to 64-byte
+# boundaries, whatever the submission holds. The submission's DBSCAN.o keeps one global symbol, the
+# hook, renamed to frontier_judge_connectivity_hook for hook_guard.inc to call; everything else in it
+# is local, so it can replace no retained code.
+RETAINED_UNITS = ("DBSCANTime", "DBSCAN", "GetNeighborKDTree", "Grids")
+HOOK_SYMBOL = "_Z37ClusterCoreBCPGridParallelBucketingNDP4_seqI8_pointNdIdEEP12DbscanParamsP5GridsPbSt4pairIlPiE"
+HOOK_STUB = ("GdLongDataType* ClusterCoreBCPGridParallelBucketingND(_seq<pointNd> *t_points, DbscanParams *t_params, "
+             "Grids *t_grids, bool *isCoreGrid, pair<PtLongDataType, intT *> corePointMarkersGrid) {\n"
+             "  // Reconstruction hook. Return one entry per input point: a component id for\n"
+             "  // each core point and -1 for every other point.\n  return NULL;\n}\n")
+RETAINED_SCRIPT = ("SECTIONS {\n  .text.frontier_retained : ALIGN(4096) {\n"
+                   "    *(.text.unlikely .text.*_unlikely .text.unlikely.*) *(.text.exit .text.exit.*)\n"
+                   "    *(.text.startup .text.startup.*) *(.text.hot .text.hot.*)\n"
+                   "    *(.text .stub .text.* .gnu.linkonce.t.*)\n  }\n"
+                   "  .rodata.frontier_retained : ALIGN(4096) { *(.rodata .rodata.*) }\n"
+                   "  .data.frontier_retained : ALIGN(4096) { *(.data .data.*) }\n"
+                   "  .bss.frontier_retained : ALIGN(4096) { *(.bss .bss.*) }\n}\n")
+SOLUTION_SCRIPT = "SECTIONS {\n  .text.frontier_solution : { *(.text .stub .text.* .gnu.linkonce.t.*) }\n}\n"
+LINK = ('make clean >/dev/null 2>&1; make OPENMP=1 DBSCAN.o >/dev/null 2>&1'
+        ' && ld -r --force-group-allocation -T \"$1\" -o frontier-solution.o DBSCAN.o'
+        ' && objcopy --redefine-sym ' + HOOK_SYMBOL + '=frontier_judge_connectivity_hook'
+        ' --keep-global-symbol=frontier_judge_connectivity_hook frontier-solution.o'
+        ' && g++ -fopenmp -o \"$2\" \"$0\" frontier-solution.o')
+
+
+def _build_retained(workdir: Path) -> tuple[Path, Path]:
+    """The retained object and the submission's link script, both judge-built."""
+    code = workdir / "retained" / "code"
+    shutil.copytree(PRISTINE / "code", code)
+    for path in (code, *code.iterdir()):
+        path.chmod(path.stat().st_mode | 0o200)
+    source = (code / "DBSCAN.C").read_text()
+    if source.count(HOOK_STUB) != 1:
+        raise RuntimeError("the starter's hook stub is missing")
+    (code / "DBSCAN.C").write_text(source.replace(HOOK_STUB, (TASK_DIR / "hook_guard.inc").read_text()))
+    subprocess.run(["make", "OPENMP=1", "-j8", *(unit + ".o" for unit in RETAINED_UNITS)], cwd=code,
+                   capture_output=True, timeout=BUILD_TIMEOUT, check=True)
+    (code / "retained.ld").write_text(RETAINED_SCRIPT)
+    retained = workdir / "retained.o"
+    subprocess.run(["ld", "-r", "--force-group-allocation", "-T", "retained.ld", "-o", str(retained),
+                    *(unit + ".o" for unit in RETAINED_UNITS)],
+                   cwd=code, capture_output=True, timeout=BUILD_TIMEOUT, check=True)
+    script = workdir / "solution.ld"
+    script.write_text(SOLUTION_SCRIPT)
+    return retained, script
+
+
+def _build(repo: Path, retained: Path, script: Path):
     if not (repo / AUTHENTIC_ENTRYPOINT).is_file():
         raise RuntimeError("authentic DBSCAN entrypoint is missing")
-    subprocess.run(["make", "clean"], cwd=repo/"code", capture_output=True, timeout=BUILD_TIMEOUT)
-    p=subprocess.run(["make", "OPENMP=1", "-j8"], cwd=repo/"code", capture_output=True, timeout=BUILD_TIMEOUT)
+    binary = repo / "code" / "DBSCAN"
+    p=subprocess.run(["sh", "-c", LINK, str(retained), str(script), str(binary)], cwd=repo/"code",
+                     capture_output=True, timeout=BUILD_TIMEOUT)
     if p.returncode: raise RuntimeError("build failed")
-    return repo/"code"/"DBSCAN"
+    return binary
 
 
-def _build_candidate(tree: Path, workdir: Path) -> Path:
+def _build_candidate(tree: Path, workdir: Path, retained: Path, script: Path) -> Path:
     """The same build in an isolate instance (a private copy of the tree); returns the
     judge-held copy of the binary."""
     if not (tree / AUTHENTIC_ENTRYPOINT).is_file():
         raise RuntimeError("authentic DBSCAN entrypoint is missing")
-    r=isolate.run(["sh","-c",'make clean >/dev/null 2>&1; make OPENMP=1 -j8 >/dev/null 2>&1 && cp DBSCAN "$0"',
-                        "{out}/DBSCAN"],timeout_seconds=BUILD_TIMEOUT,tree=str(tree),cwd="{work}/code",
-                       outputs=["DBSCAN"],output_bytes=64<<20)
+    r=isolate.run(["sh","-c",LINK,"{in}/retained.o","{in}/solution.ld","{out}/DBSCAN"],
+                  timeout_seconds=BUILD_TIMEOUT,tree=str(tree),cwd="{work}/code",
+                  inputs={"retained.o":retained,"solution.ld":script},outputs=["DBSCAN"],output_bytes=64<<20)
     if r.returncode or r.limit or not r.outputs.get("DBSCAN"): raise RuntimeError("build failed")
     binary=Path(tempfile.mkdtemp(prefix="candidate-",dir=workdir))/"DBSCAN"
     binary.write_bytes(r.outputs["DBSCAN"]); binary.chmod(0o755)
@@ -553,7 +601,9 @@ def _evaluate(tree: str):
         git_env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(refbase)}
         rp=_trusted(subprocess.run,["git","apply",str((TASK_DIR/"reference.patch").resolve())],cwd=refroot,capture_output=True,env=git_env,timeout=BUILD_TIMEOUT)
         if rp.returncode: raise EvaluatorRuntimeError("reference could not be prepared")
-        candidate=_build_candidate(Path(tree), refbase); refbin=_trusted(_build,refroot)
+        retained, script = _trusted(_build_retained, refbase)
+        candidate=_build_candidate(Path(tree), refbase, retained, script)
+        refbin=_trusted(_build,refroot,retained,script)
         checker = refbase / "exact-oracle"
         _trusted(subprocess.run,["g++", "-O2", "-std=c++17", str(TASK_DIR / "exact_oracle.cpp"), "-o", str(checker)],
                        capture_output=True, timeout=BUILD_TIMEOUT, check=True)
