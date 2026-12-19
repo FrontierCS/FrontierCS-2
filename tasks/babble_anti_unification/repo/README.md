@@ -1,9 +1,10 @@
 # Reusable Library Candidates
 
-Make BABBLE's library learning shrink program corpora further and run faster by supplying the
-two removed bodies: candidate generation in `LearnedLibrary::new` and paired-state construction
-in `Dfta::cross_over`. The score rewards only AST-cost reduction; a run is valid when every
-corpus builds, runs and reports consistent costs.
+Make BABBLE's library learning shrink program corpora further and run faster by supplying
+candidate generation in `LearnedLibrary::new`, the removed body that the score depends on. The
+second removed body, paired-state construction in `Dfta::cross_over`, is optional and not graded.
+The score rewards only AST-cost reduction; a run is valid when every corpus builds, runs and
+reports consistent costs.
 
 ## Task
 
@@ -72,9 +73,13 @@ pub(crate) fn cross_over(&self) -> Dfta<(Op, Op), (S, S)>
 ```
 
 `Dfta<Op, S>` stores rules `op(s1, ..., sn) -> s0`. The result's `by_operation` and `by_output`
-indexes must describe exactly the same transitions. `LearnedLibrary::new` consumes the result.
+indexes must describe exactly the same transitions. Upstream BABBLE's `LearnedLibrary::new`
+enumerates candidates over this paired automaton. Here that route is optional: candidate
+generation may use `cross_over`, any other method, or none, and the judge neither calls
+`cross_over` nor checks its result. A body that is never called may stay `todo!()`.
 
-Both functions must terminate on cyclic inputs and handle operators with no children.
+`LearnedLibrary::new` must terminate on cyclic inputs and handle operators with no children, and so
+must `cross_over` if `LearnedLibrary::new` calls it.
 
 **Input.** Each corpus is one UTF-8 DreamCoder JSON object. The loader reads:
 
