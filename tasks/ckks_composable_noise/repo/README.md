@@ -136,9 +136,11 @@ are not timed.
 ## Scoring
 
 In one invocation the two discrepancies are |predicted − actual| in bits of `AVGLog2Prec.L2` and of
-`STDLog2Prec.L2` (slot precision `-log2(|error|)`, AVG the mean and STD the standard deviation over
-slots; coefficients-to-slots keeps both outputs in one statistics object). `a_w`, `s_w` are their
-means over your invocations of configuration w; W is the number of configurations:
+`STDLog2Prec.L2`, as Lattigo v6.1.1's `ckks.GetPrecisionStats` computes them: per slot
+`-log2(sqrt(2) * |Re(error)|)`, since that function adds the square of the real error twice and
+ignores the imaginary error; AVG is the mean and STD the standard deviation over slots
+(coefficients-to-slots keeps both outputs in one statistics object). `a_w`, `s_w` are their means
+over your invocations of configuration w; W is the number of configurations:
 
 ```text
 E = sum_w (a_w + s_w) / (2 W)

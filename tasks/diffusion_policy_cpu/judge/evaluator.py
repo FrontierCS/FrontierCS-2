@@ -146,6 +146,11 @@ def evaluate(tree: str):
                     # The candidate's own sampler, episode or the suite budget ran out: a scored
                     # zero, the reason in the (private) message.
                     return 0.0, 0.0, f"Candidate timeout: {error}", {}
+                # The 20-step naive constants were measured on 2026-10-14, under a timed path that
+                # has changed since; the 2026-11-01 seal carried them over unchanged. They scale
+                # every submission and the reference measured in the same run alike, and
+                # beats_reference does not use them. The seal's measurement_files hashes are not
+                # checked against this source.
                 result = assemble_scores(measurement, baseline=calibrations[mode],
                                          expected_binding=binding(context, mode),
                                          suite=context["suites"][mode])

@@ -135,7 +135,6 @@ VISIBLE_METRICS = ("dev_qa_accuracy", "dev_compaction_seconds", "dev_compact_cac
 
 # The trust boundary is the worker process (see harness.py): submitted code runs only there, as
 # an unprivileged user without the judge, the model that answers, the timer or the byte count.
-# The early token check ("FRONTIER_|HARBOR_" in added lines) is task.toml forbidden_added.
 
 
 class HarnessInfrastructureFailure(RuntimeError):
