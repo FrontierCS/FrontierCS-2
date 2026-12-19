@@ -22,7 +22,10 @@ Supply the stopping decision.
 - Everything else is fixed: the `SearchState` layout, call site, query and result types, heap
   capacity, partition order, index, hash tables, bucket frontier, candidate verification, timers,
   metric printer, build files and harness.
-- The whole of `src/alg.cpp`, lowercased, must not contain the string `fargo_metric`.
+- The whole of `src/alg.cpp`, lowercased, must not contain the string `fargo_metric`. Its added
+  lines must not name the standard streams or stream buffers, C output or descriptor calls,
+  `extern`, `asm`, `const_cast`, `operator new`/`delete`, a harness namespace, or use `##` or a
+  line splice; such a patch is rejected. Reading `policy_resource` with `std::ifstream` is fine.
 - `should_stop` must return normally on every call and must not terminate or block the process,
   cast away constness to change the search state, alter measurement, inspect the process command
   line, or identify the train/final role. It must not recognize particular queries, suites, the
@@ -71,10 +74,10 @@ row_count=1571, column_count=1201`, and `values[0][0..7]` starts `1.000000, 0.99
 Nothing is required to be read from it.
 
 The judge builds with `make -j2` and runs `./fg <data-base-path> <ground-truth-path>
-<policy-resource-path> <suite-id> 150` (the data path omits the `_new` suffix the loader appends).
-For each `c` and capacity the program prints one record,
-`FARGO_METRIC <c> <capacity> <mean_query_ms> <recall_at_50> <mean_result_ratio> <kth_ratio> <mean_candidates>`,
-e.g. `FARGO_METRIC 0.8 200 1.750000 0.940000 0.990000 0.980000 3400.000000`. The data is the
+<policy-resource-path> <suite-id> 150` (the data path omits the `_new` suffix the loader appends)
+in one process with no other thread or process. The process pauses before and after each
+workload's queries; the judge reads its CPU time from outside it at both pauses and divides the
+difference by the workload's queries. The harness's own timer is not used. The data is the
 Audio vector file (`uint32 bytes_per_value, vector_count, dimension; float32 vectors[][]`) and
 its exact top-100 ground truth (`int32 query_count, neighbors_per_query; int32 ids[][]; float32
 inner_products[][]`); both are judge-only.

@@ -9,7 +9,16 @@
     ],
     "allowed_suffixes": [],
     "deny_paths": [],
-    "forbidden_added": [],
+    "forbidden_added": [
+      "\\b(w?cout|w?cerr|w?clog|w?cin|stdout|stderr|stdin|_IO_\\w*|__libc\\w*)\\b",
+      "streambuf|filebuf|\\b(rdbuf|sync_with_stdio|setv?buf|setbuffer|setlinebuf|imbue|locale|fopencookie)\\b",
+      "\\b(w?ofstream|basic_\\w+)\\b|(?<!<)\\bw?fstream\\b",
+      "(\\b|__builtin_)(v?f?w?printf|v?dprintf|f?putw?s|f?putw?c|putw?char|putw|fwrite|pwrite\\w*|writev|freopen|fdopen|fileno|dup[23]|fcntl|ioctl|syscall|mmap|mremap|mprotect|sigaction|setitimer|alarm|timer_create|ptrace)(_unlocked)?\\b",
+      "(?<![.\\w])(write|open|openat|creat|close|dup|signal)\\b",
+      "\\b(asm|__asm__?|extern|dlsym|dlopen|const_cast)\\b|\\boperator\\s*(new|delete)\\b",
+      "\\bnamespace\\s+(std|lsh|mf_alsh|faiss|__gnu_cxx)\\b",
+      "##|\\?\\?/|\\\\\\s*$"
+    ],
     "forbidden_content": [
       "fargo_metric"
     ],

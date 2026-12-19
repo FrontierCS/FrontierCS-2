@@ -23,14 +23,20 @@ Process split (isolate): every build and workload run (starter, candidate, refer
 happens in a fresh shared isolate instance that sees only the tree, the vector file under a
 neutral name, the calibration table and a one-row placeholder ground truth; the judge's data,
 environment and other runs are out of reach. The instance prints, per workload, the harness's
-query time and verified-candidate count and each query's top-50 (id, inner product); recall_at_50
-and the ratios are computed here against judge_data/audio.ben with the harness's float32
-arithmetic (performance.h), so the numbers are those the in-process harness printed before.
+verified-candidate count and each query's top-50 (id, inner product); recall_at_50 and the
+ratios are computed here against judge_data/audio.ben with the harness's float32 arithmetic
+(performance.h), so the numbers are those the in-process harness printed before.
 
 Pumpkin's port: the inner products of the printed top-50 are not the instance's: the judge
 recomputes each from the vector file with the starter's own `cal_inner_product`
-(`inner_products.cpp`). The query time and the verified-candidate count are still the
-instance's, as in FCS2.
+(`inner_products.cpp`). The query time is not the instance's either (_timed_run): the process
+waits for a byte on stdin before and after each workload's queries, and the judge reads the
+process's CPU time from outside it (cpu_clock.py) at both waits. A workload's time is the
+difference over its queries. The process may not start a thread or a process
+(syscalls="strict"), and the policy runs only inside the queries, so the clock holds all of its
+work. The verified-candidate count is still the instance's, as in
+FCS2; the judge config's forbidden_added keeps src/alg.cpp from naming the standard streams,
+stream buffers and low-level output calls, so the policy cannot rewrite the driver's record.
 
 The full prior specification is archived at
 docs/task-authoring/approximate_mips_query_stopping/provenance/beat_spec.json.
@@ -40,17 +46,20 @@ from __future__ import annotations
 import array
 import math
 import os
+import select
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 TASK_DIR = Path(__file__).resolve().parent
 if str(TASK_DIR) not in sys.path:
     sys.path.insert(0, str(TASK_DIR))
 import isolate  # the shared launcher, beside edit_scope in the Verifier base
+from cpu_clock import command_of, cpu_seconds_waiting
 
 PRISTINE = TASK_DIR / "pristine"
 DEV_SUITE = (0,)
@@ -107,28 +116,33 @@ int main(int argc, char** argv) {
     const float ratios[] = {0.6f, 0.8f, 0.9f};
     const int capacities[] = {__CAPACITIES__};
     std::cout << std::setprecision(9);
+    // The judge times each workload's queries from outside: it reads this process's CPU time
+    // whenever the process waits for a byte on stdin, and a byte continues it.
+    std::cout << "FARGO_READY" << std::endl;
     for (float c : ratios) {
         for (int b : capacities) {
-            // Time and cost accumulate exactly as performance.h does; the judge scores the
-            // printed top-k against the ground truth this process never sees.
+            if (std::cin.get() == EOF) return 3;
+            // Cost accumulates exactly as performance.h does; the judge scores the printed
+            // top-k against the ground truth this process never sees.
             int num = 0, cost = 0;
-            float time_total = 0;
+            std::vector<std::vector<mf_alsh::Res>> results(qnum);
             for (int q = 0; q < qnum; ++q) {
-                int query_id = 2 * q + split;
-                mf_alsh::Query query(query_id, c, 50, index, prep, b);
+                mf_alsh::Query query(2 * q + split, c, 50, index, prep, b);
                 num++;
                 cost += query.cost;
-                time_total += query.time_total;
                 int n = query.res.size();
                 if (n > query.k) n = query.k;
-                std::cout << "FARGO_METRIC_QUERY " << query_id << " " << n;
-                for (int j = 0; j < n; ++j)
-                    std::cout << " " << query.res[j].id << " " << query.res[j].inp;
+                results[q].assign(query.res.begin(), query.res.begin() + n);
+            }
+            std::cout << "FARGO_TIMED" << std::endl;
+            if (std::cin.get() == EOF) return 3;
+            for (int q = 0; q < qnum; ++q) {
+                std::cout << "FARGO_METRIC_QUERY " << 2 * q + split << " " << results[q].size();
+                for (const mf_alsh::Res& r : results[q]) std::cout << " " << r.id << " " << r.inp;
                 std::cout << "\n";
             }
-            std::cout << "FARGO_METRIC " << c << " " << b << " "
-                      << (1000.0 * time_total / num) << " "
-                      << ((double)cost / num) << "\n";
+            std::cout << "FARGO_METRIC " << c << " " << b << " " << ((double)cost / num)
+                      << std::endl;
         }
     }
     return 0;
@@ -292,6 +306,76 @@ def _exact_products(vectors: Path, queries: list[tuple[int, list[int]]]
             for query_id, ids in queries]
 
 
+def _read_line(stream, buffered: bytearray, deadline: float, budget: list[int]) -> bytes | None:
+    """The next line of `stream` without its newline, or None at EOF or the deadline."""
+    while b"\n" not in buffered:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([stream], [], [], left)[0]:
+            return None
+        chunk = os.read(stream.fileno(), 1 << 16)
+        budget[0] -= len(chunk)
+        if not chunk or budget[0] < 0:
+            return None
+        buffered += chunk
+    line, _, rest = bytes(buffered).partition(b"\n")
+    buffered[:] = rest
+    return line
+
+
+def _timed_run(app: Path, inputs: dict, split: int, qnum: int, workloads: int,
+               process_role: str, suite_index: int) -> tuple[list[str], list[float]]:
+    """The workload process's output lines and the CPU seconds of each workload's queries, read
+    from outside it (cpu_clock.py) while it waits for a byte before and after them."""
+    worker = isolate.start(["{work}/fg", "{in}/vectors.data", "{in}/placeholder.ben",
+                            "{in}/calibration.bin", str(split), str(qnum)],
+                           tree=str(app), timeout_seconds=RUN_TIMEOUT, inputs=inputs,
+                           syscalls="strict")
+    deadline = time.monotonic() + RUN_TIMEOUT
+    buffered, budget = bytearray(), [RUN_OUTPUT_BYTES]
+    lines, seconds, failure = [], [], None
+    try:
+        pid = command_of(worker._process.pid, "fg", deadline)
+        line = b""
+        # The harness prints progress lines while it loads the data and builds the index.
+        while pid is not None and line is not None and line != b"FARGO_READY":
+            line = _read_line(worker.stdout, buffered, deadline, budget)
+        if pid is None or line is None:
+            failure = "submission failed while running the workload"
+        else:
+            for _ in range(workloads):
+                start = cpu_seconds_waiting(pid)
+                worker.stdin.write(b"g")
+                if _read_line(worker.stdout, buffered, deadline, budget) != b"FARGO_TIMED":
+                    failure = "submission failed while running the workload"
+                    break
+                seconds.append(cpu_seconds_waiting(pid) - start)
+                worker.stdin.write(b"g")
+                while True:
+                    line = _read_line(worker.stdout, buffered, deadline, budget)
+                    if line is None:
+                        failure = "submission failed while running the workload"
+                        break
+                    lines.append(line.decode(errors="replace"))
+                    if line.startswith(b"FARGO_METRIC "):
+                        break
+                if failure:
+                    break
+            if not failure:
+                worker.stdin.close()
+                while (line := _read_line(worker.stdout, buffered, deadline, budget)) is not None:
+                    if line.startswith(b"FARGO_"):
+                        failure = "workload produced output after its last record"
+    except (BrokenPipeError, ConnectionResetError, OSError):
+        failure = "submission failed while running the workload"
+    finally:
+        result = worker.close()
+    if result.timed_out or time.monotonic() > deadline:
+        raise WorkloadTimeout(process_role, suite_index)
+    if failure or not result.ok:
+        raise RuntimeError(failure or "submission failed while running the workload")
+    return lines, seconds
+
+
 def _build_and_run(
         app: Path, case_root: Path, split: int, *, process_role: str,
         suite_index: int, capacities: tuple[int, ...] = CAPACITIES) -> list[dict]:
@@ -319,17 +403,11 @@ def _build_and_run(
     inputs = {"vectors.data_new": str(TASK_DIR / "judge_data" / "audio.data_new"),
               "placeholder.ben": PLACEHOLDER_BEN,
               "calibration.bin": str(TASK_DIR / "judge_data" / "MyfunctionXTheta.data")}
-    proc = isolate.run(["./fg", "{in}/vectors.data", "{in}/placeholder.ben",
-                             "{in}/calibration.bin", str(split), str(qnum)],
-                            tree=str(app), timeout_seconds=RUN_TIMEOUT, inputs=inputs,
-                            output_bytes=RUN_OUTPUT_BYTES)
-    if proc.timed_out:
-        raise WorkloadTimeout(process_role, suite_index)
-    if not proc.ok:
-        raise RuntimeError("submission failed while running the workload")
+    lines, seconds = _timed_run(app, inputs, split, qnum, len(_expected_pairs(capacities)),
+                                process_role, suite_index)
     truth = _ground_truth()
     rows, queries = [], []
-    lines = proc.stdout.decode().splitlines()
+    seconds = iter(seconds)
     exact = iter(_exact_products(TASK_DIR / "judge_data" / "audio.data_new",
                                  [_parse_query(line) for line in lines
                                   if line.startswith("FARGO_METRIC_QUERY ")]))
@@ -338,7 +416,7 @@ def _build_and_run(
             queries.append(next(exact))
         elif line.startswith("FARGO_METRIC "):
             parts = line.split()
-            if len(parts) != 5:
+            if len(parts) != 4:
                 raise RuntimeError("workload produced malformed metrics")
             if [query_id for query_id, _ in queries] != [2 * q + split for q in range(qnum)]:
                 raise RuntimeError("workload did not produce every required metric record")
@@ -346,9 +424,9 @@ def _build_and_run(
             queries = []
             rows.append({
                 "c": float(parts[1]), "capacity": int(parts[2]),
-                "time_ms": float(parts[3]), "recall": recall,
+                "time_ms": 1000.0 * next(seconds) / qnum, "recall": recall,
                 "ratio": ratio, "kratio": kratio,
-                "cost": float(parts[4]), "query_count": qnum,
+                "cost": float(parts[3]), "query_count": qnum,
             })
     if queries:
         raise RuntimeError("workload did not produce every required metric record")
