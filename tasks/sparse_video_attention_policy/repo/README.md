@@ -22,9 +22,14 @@ like a failed Wan workload.
 - new or changed modules under `svg/solver_extensions/`, imported from the files above.
 
 These five symbols must stay **defined directly** in their files; importing them from another file
-fails the check. Everything else is fixed: pipelines, checkpoints, text conditioning, schedulers
-and denoising schedules, the transformers and VAEs outside these files, the retained cross-attention
-processor, MP4 export and decoding, the timing boundary, and the metrics.
+fails the check. The rest of these three files is fixed too: you may add top-level code there, such
+as imports and helpers, but every other top-level statement stays as it is (an import may gain
+names), and added top-level code may not rebind a name the starter defines at top level or assign
+to its attributes or items. A patch that breaks this is rejected as `out_of_scope`.
+
+Everything else is fixed: pipelines, checkpoints, text conditioning, schedulers and denoising
+schedules, the transformers and VAEs outside these files, the retained cross-attention processor,
+MP4 export and decoding, the timing boundary, and the metrics.
 
 Added code must not contain the words `inspect`, `subprocess`, `runpy` or `open` (matched as
 whole words), nor anywhere, even inside a longer name, `__closure__`, `__dict__`, `__import__`,

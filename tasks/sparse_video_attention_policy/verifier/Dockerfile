@@ -56,7 +56,7 @@ COPY judge /judge
 COPY train/trim.py /trim.py
 RUN /opt/frontier/runtime-python /trim.py /judge \
     && cd /judge \
-    && echo "44d66dac807019c0670338dd61930a4e68c0905426c556b134eebea16f49081e  evaluator.py" | sha256sum --check --strict - \
+    && echo "0d93fad665593a5323971ff5490140e8899216a31923128e7bb1552998bf7793  evaluator.py" | sha256sum --check --strict - \
     && echo "a22cf4c78a8649eb20a815fe79eff84e68ccb6704d62b1cfafa55a75d3dbc452  dense_targets/manifest.json" | sha256sum --check --strict - \
     && ! ls dense_targets | grep --quiet graded
 

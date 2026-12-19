@@ -387,9 +387,10 @@ def _reference_tree() -> Path:
 
 
 def check_tree(tree: str, pristine: str, changes: list) -> tuple[str, list[str]] | None:
-    """Shared-verifier hook: no harness-access tokens in added source, and the public
-    callables still exist. The judge's exact reference is exempt from the token screen (its
-    upstream code keeps a logging `open`); a submission that is not byte-identical to it is not."""
+    """Shared-verifier hook: no harness-access tokens in added source, the public callables
+    still exist, and the fixed part of the three editable files is unchanged. The judge's exact
+    reference is exempt from the token screen (its upstream code keeps a logging `open`); a
+    submission that is not byte-identical to it is not."""
     tree = Path(tree)
     reference = _reference_tree()
     try:
@@ -408,19 +409,93 @@ def check_tree(tree: str, pristine: str, changes: list) -> tuple[str, list[str]]
         _check_public_contract(tree)
     except (RuntimeError, SyntaxError, OSError):
         return "content_policy", [c.path for c in changes if c.status != "D"]
+    changed = [name for name in EDITABLE_DEFINITIONS if not _fixed_part_kept(tree, Path(pristine), name)]
+    if changed:
+        return "out_of_scope", changed
     return None
 
 
+EDITABLE_DEFINITIONS = {
+    "svg/models/wan/attention.py": {"WanAttn_EARAttn_Processor"},
+    "svg/models/hyvideo/attention.py": {"Hunyuan_EARAttn_Processor"},
+    "svg/kmeans_utils.py": {
+        "identify_dynamic_map_estimated",
+        "scatter_mean_fused",
+        "dynamic_block_sparse_prune_fwd_flashinfer",
+    },
+}
+
+
+def _top_level(path: Path, editable: set[str]) -> list[ast.stmt]:
+    """The file's top-level statements other than the editable definitions, with each import
+    split into one statement per name, so that a name added to an import is an added import."""
+    kept: list[ast.stmt] = []
+    for node in ast.parse(path.read_text(encoding="utf-8"), filename=str(path)).body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in editable:
+            continue
+        if isinstance(node, ast.Import):
+            kept += [ast.Import(names=[alias]) for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            kept += [ast.ImportFrom(module=node.module, names=[alias], level=node.level) for alias in node.names]
+        else:
+            kept.append(node)
+    return kept
+
+
+def _bound_names(node: ast.stmt) -> tuple[set[str], set[str]]:
+    """The module-level names a top-level statement binds or deletes (`*` for `import *`), and
+    the names whose attributes or items it assigns or deletes."""
+    names: set[str] = set()
+    mutated: set[str] = set()
+    stack: list[ast.AST] = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            names.add(current.name)
+            continue
+        if isinstance(current, (ast.Import, ast.ImportFrom)):
+            names |= {alias.asname or alias.name.split(".")[0] for alias in current.names}
+        elif isinstance(current, ast.Name) and isinstance(current.ctx, (ast.Store, ast.Del)):
+            names.add(current.id)
+        elif isinstance(current, (ast.Attribute, ast.Subscript)) and isinstance(current.ctx, (ast.Store, ast.Del)):
+            root = current.value
+            while isinstance(root, (ast.Attribute, ast.Subscript)):
+                root = root.value
+            if isinstance(root, ast.Name):
+                mutated.add(root.id)
+        elif isinstance(current, ast.ExceptHandler) and current.name:
+            names.add(current.name)
+        elif isinstance(current, ast.Global):
+            names |= set(current.names)
+        stack.extend(ast.iter_child_nodes(current))
+    return names, mutated
+
+
+def _fixed_part_kept(root: Path, pristine: Path, name: str) -> bool:
+    """Whether the file keeps every fixed top-level statement (each import name in any order,
+    the rest unchanged and in order) and adds nothing that rebinds a name the starter binds at
+    top level, which fixed code here and in other modules reads, or assigns into one."""
+    editable = EDITABLE_DEFINITIONS[name]
+    fixed = _top_level(pristine / name, editable)
+    fixed_names = set().union(*(_bound_names(node)[0] for node in fixed))
+    imports = {ast.dump(node) for node in fixed if isinstance(node, (ast.Import, ast.ImportFrom))}
+    statements = [ast.dump(node) for node in fixed if not isinstance(node, (ast.Import, ast.ImportFrom))]
+    seen, matched = set(), 0
+    for node in _top_level(root / name, editable):
+        dump = ast.dump(node)
+        if dump in imports:
+            seen.add(dump)
+        elif matched < len(statements) and dump == statements[matched]:
+            matched += 1
+        else:
+            bound, mutated = _bound_names(node)
+            if {"*", *fixed_names, *editable} & bound or fixed_names & mutated:
+                return False
+    return seen == imports and matched == len(statements)
+
+
 def _check_public_contract(root: Path) -> None:
-    expected: dict[Path, set[str]] = {
-        root / "svg/models/wan/attention.py": {"WanAttn_EARAttn_Processor"},
-        root / "svg/models/hyvideo/attention.py": {"Hunyuan_EARAttn_Processor"},
-        root / "svg/kmeans_utils.py": {
-            "identify_dynamic_map_estimated",
-            "scatter_mean_fused",
-            "dynamic_block_sparse_prune_fwd_flashinfer",
-        },
-    }
+    expected = {root / name: names for name, names in EDITABLE_DEFINITIONS.items()}
     for path, names in expected.items():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         found = {
