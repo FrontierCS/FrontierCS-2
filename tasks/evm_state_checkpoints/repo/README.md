@@ -92,8 +92,13 @@ record and seed for one second.
 A workload is one Spectrum record (five interleaved runs, medians) or one checkpoint-micro
 workload per suite seed (five traces; the first enters the score, all five the beat check):
 train has 4 workloads, final 6. A trace first checks rollbacks at heights 1, 16, 64, 65, 200
-and 1,000, then runs 400 rounds of: push 1,000 values; 16 checkpoints, each timed as
-`save_checkpoint()` plus storing it (create time) and, with its 24 indexed writes, as
+and 1,000. It also checks, at the same heights, an older checkpoint loaded after newer ones are
+destroyed: an outer checkpoint, stack changes, an inner checkpoint with a copy and a move of it,
+a load of one of these three, then the three destroyed one by one in every order with stack
+changes and a full check between, then the outer checkpoint loaded and read through `get()`, or
+through `top()` and `pop()` alone. Neither check is timed. The trace then runs 400 rounds of:
+push 1,000 values; 16 checkpoints, each timed as `save_checkpoint()` plus storing it (create
+time) and, with its 24 indexed writes, as
 end-to-end time; copy- and move-construct one checkpoint and restore it (`load_checkpoint()`
 alone is the restore time; with the 64-access mix after it, end-to-end time); a full oracle
 check; a restore of an older checkpoint with its access mix (end-to-end); erasure in seed

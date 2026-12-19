@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <new>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -140,6 +141,91 @@ int validate_rollbacks(uint64_t seed) {
     return 0;
 }
 
+// Destroying checkpoints before an older one is loaded, as Spectrum does after a rollback, at
+// several stack heights: an outer checkpoint, then an inner one with a copy and a move of it;
+// one of the three is loaded; the three are destroyed in each order, with stack changes in
+// between and the live stack checked after each; then the outer one is loaded and read through
+// get(), or through top() and pop() alone. Not timed. Returns 0 on success.
+int validate_discards(uint64_t seed) {
+    static const uint8_t code[16] = {};
+    constexpr size_t heights[] = {1, 16, 64, 65, 200, 1000};
+    constexpr size_t orders[6][3] = {{0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}};
+    for (size_t height : heights) {
+        for (size_t o = 0; o < 6; ++o) {
+            for (int read_with_get = 0; read_with_get < 2; ++read_with_get) {
+                auto* state = new ExecutionState();
+                state->stack_top = StackTop(&state->stack_space.m_stack_space[0],
+                                            &state->stack_space.m_stack_space[state->stack_space.limit]);
+                auto& stack = state->stack_top;
+                std::vector<uint256> oracle;
+                const uint64_t salt = (seed << 24) ^ (height << 12) ^ (o << 4) ^ uint64_t(read_with_get);
+                auto change = [&](uint64_t step) {
+                    const uint256 value = uint256{salt ^ (step * 0x9e3779b97f4a7c15ULL)} + 1;
+                    stack.get_mut(0) = value;
+                    oracle.back() = value;
+                    const size_t from_top = (salt + step * 31) % stack.height;
+                    stack.get_mut(from_top) = value + 2;
+                    oracle[oracle.size() - 1 - from_top] = value + 2;
+                    oracle.push_back(value + 3);
+                    stack.push(oracle.back());
+                    oracle.push_back(value + 4);
+                    stack.push(oracle.back());
+                    if (stack.pop() != oracle.back()) return false;
+                    oracle.pop_back();
+                    return true;
+                };
+                for (size_t i = 0; i < height; ++i) {
+                    oracle.push_back(salt + i + 1);
+                    stack.push(oracle.back());
+                }
+                state->position = Position{code + 1};
+                const auto outer_expected = oracle;
+                std::optional<Checkpoint> outer(state->save_checkpoint());
+                if (!change(1)) return 20;
+                state->position = Position{code + 2};
+                const auto inner_expected = oracle;
+                std::optional<Checkpoint> holders[3];
+                holders[0].emplace(state->save_checkpoint());
+                holders[1].emplace(*holders[0]);
+                holders[2].emplace(Checkpoint(*holders[0]));
+                if (!change(2)) return 20;
+                state->position = Position{code + 3};
+                state->load_checkpoint(*holders[orders[o][2]]);
+                if (stack.height != inner_expected.size()) return 21;
+                if (state->position.value().code_it != code + 2) return 22;
+                for (size_t i = 0; i < inner_expected.size(); ++i) {
+                    if (stack.get(i) != inner_expected[inner_expected.size() - 1 - i]) return 23;
+                }
+                oracle = inner_expected;
+                for (size_t k = 0; k < 3; ++k) {
+                    if (!change(3 + k)) return 20;
+                    holders[orders[o][k]].reset();
+                    if (stack.height != oracle.size()) return 30;
+                    for (size_t i = 0; i < oracle.size(); ++i) {
+                        if (stack.get(i) != oracle[oracle.size() - 1 - i]) return 30;
+                    }
+                }
+                state->position = Position{code + 4};
+                state->load_checkpoint(*outer);
+                if (stack.height != outer_expected.size()) return 24;
+                if (state->position.value().code_it != code + 1) return 25;
+                if (stack.top() != outer_expected.back()) return 26;
+                if (read_with_get) {
+                    for (size_t i = 0; i < outer_expected.size(); ++i) {
+                        if (stack.get(i) != outer_expected[outer_expected.size() - 1 - i]) return 27;
+                    }
+                }
+                for (size_t i = outer_expected.size(); i-- > 0;) {
+                    if (stack.top() != outer_expected[i]) return 28;
+                    if (stack.pop() != outer_expected[i]) return 29;
+                }
+                outer.reset();
+                delete state;
+            }
+        }
+    }
+    return 0;
+}
 
 // The interpreter-like access mix that follows every timed restore: reads and
 // writes near the top of the stack through top(), get(), get_mut(), pop() and
@@ -189,6 +275,10 @@ int main(int argc, char** argv) {
 
     if (const int failed = validate_rollbacks(seed)) {
         std::cerr << "rollback validation failed\n";
+        return failed;
+    }
+    if (const int failed = validate_discards(seed)) {
+        std::cerr << "rollback validation after discarded checkpoints failed\n";
         return failed;
     }
 
