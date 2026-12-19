@@ -16,7 +16,9 @@ beats_reference = 1 iff both metrics pass on all six cases. Train also returns
 median_seconds (the candidate's median full-suite seconds).
 
 The shared verifier has already applied the patch with the shared edit scope (task.toml
-[submission]); identical source trees are built and timed once. Every build and counting run
+[submission]), and check_tree has kept the fixed loading: executable/scope.cpp calls the three
+loaders, and no editable file adds another way to read a file (out_of_scope). Identical
+source trees are built and timed once. Every build and counting run
 of every tree is a fresh instance of the shared isolate launcher (no judge access, private
 directories deleted after the run, every process killed), so no state survives between runs;
 case times are the launcher's fork-to-exit stamp of scope.out alone.
@@ -27,6 +29,7 @@ import hashlib
 import gzip
 import math
 import os
+import re
 import shutil
 import statistics
 import subprocess
@@ -71,6 +74,60 @@ timeout -s KILL 600 cmake --build .frontier-build --target scope.out -j1 >/dev/n
 cp .frontier-build/executable/scope.out .frontier-build/plan/libplan.so \
    .frontier-build/graph/libgraph.so .frontier-build/utility/libutility.so "$1/"
 """
+
+
+# Graph, pattern and triangle loading are fixed. The loaders sit in files that are not editable,
+# but their callers are, so scope.cpp must keep calling them, and no editable file may add a way
+# to read a file: an input stream or stream buffer, open/fopen for reading, a raw system call, a
+# lookup by name, or a call of the fixed code's own readers. Lines are compared on comment-free
+# source, case by case, after line splices are joined; a line the pristine file already has may
+# stay.
+LOADER_CALLS = (
+    re.compile(r"\.\s*loadDataGraph\s*\("),
+    re.compile(r"\.\s*load\s*\(\s*trianglePath\b"),
+    re.compile(r"(?<![.\w])loadPatternGraph\s*\(\s*queryGraphPath\b"),
+)
+LOADER_FILE = "executable/scope.cpp"
+FILE_INPUT = re.compile(
+    r"(?<![o<\w])(?:basic_)?w?i?fstream\b|filebuf|streambuf|rdbuf|\bw?cin\b|\bstdin\b"
+    r"|ios(?:_base)?\s*::\s*in\b|openmode|_S_in\b"
+    r"|(?<![.>\w])_*open(?:at)?(?:64)?(?:_2)?\s*\(|\bfopen(?:64)?\s*\((?![^;]*,\s*\"[wa]b?x?\"\s*\))"
+    r"|\b(?:freopen|fdopen|popen|syscall|dl(?:m?open|v?sym)|readedgelist|read\w*FromStream|readFromFile)\b"
+    r"|\basm\b|__asm|##|%:",
+    re.IGNORECASE,
+)
+_COMMENT_OR_LITERAL = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.DOTALL)
+
+
+def _code(path: Path) -> str:
+    """The file's source without comments or line splices; string and character literals stay."""
+    if not path.is_file():
+        return ""
+    text = re.sub(r"\\\r?\n", "", path.read_text(encoding="utf-8", errors="replace"))
+    return _COMMENT_OR_LITERAL.sub(lambda m: " " if m.group(0).startswith("/") else m.group(0), text)
+
+
+def _input_lines(code: str) -> list[str]:
+    return sorted(" ".join(line.split()) for line in code.splitlines() if FILE_INPUT.search(line))
+
+
+def check_tree(tree, pristine, changes):
+    """Shared-verifier hook: the fixed loaders still load every input (out_of_scope)."""
+    bad = []
+    for change in changes:
+        if change.status == "D":
+            continue
+        code = _code(Path(tree) / change.path)
+        allowed = _input_lines(_code(Path(pristine) / change.path))
+        for line in _input_lines(code):
+            if line not in allowed:
+                bad.append(change.path)
+                break
+            allowed.remove(line)
+        else:
+            if change.path == LOADER_FILE and not all(call.search(code) for call in LOADER_CALLS):
+                bad.append(change.path)
+    return ("out_of_scope", bad) if bad else None
 
 
 CASE_NAMES = tuple(f"{graph}-{size}" for graph in

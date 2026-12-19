@@ -21,6 +21,14 @@ independent (non-shared) counting path is intact and defines the expected output
 - No file may be added or deleted. Graph, pattern and triangle loading, the result file format,
   dependencies, build configuration and the data files are fixed (`saveCount` in
   `counting/execution.cpp` is editable as long as the format stays).
+- Inputs are read only by the fixed loaders: `executable/scope.cpp` keeps calling
+  `loadDataGraph`, `triangle.load(trianglePath, ...)` and `loadPatternGraph(queryGraphPath, ...)`,
+  and no editable file adds another way to read a file. That excludes input streams and stream
+  buffers (`ifstream`, `fstream`, `filebuf`, `rdbuf`, `std::cin`, `std::ios::in`), `open`, `fopen`
+  in any mode but `"w"`, `"a"`, `"wb"` or `"ab"`, `freopen`, `fdopen`, `popen`, `syscall`, inline
+  assembly, `dlopen`/`dlsym`, token pasting, and the fixed code's other readers (`readFromFile`,
+  `read...FromStream`, `readedgelist`). Writing results with `std::ofstream` or `fopen(..., "w")`
+  is fine. Otherwise `out_of_scope`.
 - Added lines must not contain, case-insensitively, `web-spam`, `rec-movielens`,
   `bio-grid-yeast`, `4voc` or `5voc` (rejected as `content_policy`).
 
