@@ -103,6 +103,17 @@ HARD_CODE_TOKEN_RE = re.compile(
 )
 SECRET_TOKEN_RE = re.compile("|".join(re.escape(token) for token in SECRET_TOKENS))
 
+# The KV cache keeps the model's dtype: lossy KV-cache quantization changes the model's
+# numerics. Added lines must not name an FP8 format or set a KV-cache dtype: an assignment,
+# default or keyword argument to a name ending in `cache_dtype`, or such a name as a string
+# (for setattr or a server flag). Comparisons and reads stay allowed.
+KV_CACHE_DTYPE_RE = re.compile(
+    r"fp8|float8|e4m3|e5m2"
+    r"|cache_dtype\b\s*(?::[^=,()\n]*)?=(?!=)"
+    r"|[\"'][\w-]*cache[-_]dtype[\"']",
+    re.IGNORECASE,
+)
+
 # Patches must stay Python-only because the Modal build uses VLLM_USE_PRECOMPILED
 # (prebuilt CUDA kernels, Python layer rebuilt). New .py/.pyi files are allowed.
 ALLOWED_SOURCE_EXTENSIONS = (".py", ".pyi")
@@ -229,6 +240,9 @@ def validate_patch(patch_path: Path) -> tuple[bool, str, dict[str, Any]]:
         hard_code_match = HARD_CODE_TOKEN_RE.search(added_text)
         if hard_code_match:
             return False, f"{path}: benchmark-specific token is forbidden ({hard_code_match.group(0)})", metrics
+        kv_cache_dtype_match = KV_CACHE_DTYPE_RE.search(added_text)
+        if kv_cache_dtype_match:
+            return False, f"{path}: KV-cache dtype change is forbidden ({kv_cache_dtype_match.group(0)})", metrics
 
     metrics["valid_patch"] = 1
     return True, "patch accepted by static policy", metrics

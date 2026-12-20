@@ -38,6 +38,13 @@ Everything else stays fixed: native kernels, model implementations and weights, 
 dependency files, tests, benchmarks, datasets and the evaluation workload. Deleting a file and
 binary hunks are rejected. Preserve generation parameters and tool/model semantics.
 
+The KV cache keeps the model's dtype (bfloat16). Lossy KV-cache quantization (FP8, INT8 or any
+other change of the KV cache's dtype or its default) is not allowed; lossless changes to how
+requests are scheduled, batched, cached and served remain allowed. Added lines (a moved line
+counts as added) must not name an FP8 format (`fp8`, `float8`, `e4m3`, `e5m2`, any case), nor
+set a KV-cache dtype: assign it, give it a default or pass it as a keyword argument (a name ending
+in `cache_dtype`), or name it in a string. Reading or comparing it is fine.
+
 Do not special-case the workload: no hardcoded benchmark knowledge, and no detection of the
 judge, its instances, inputs, arrival schedule or phase. Added lines must not contain these
 benchmark tokens (any case):
@@ -88,7 +95,7 @@ batched, cached and served.
 - Baseline, provider-authentication, test-sandbox and platform failures (a whole-group
   scheduler or test-sandbox outage counts; independent per-case failures do not) are unscored
   infrastructure errors.
-- A patch that breaks the file and token rules above or the size limits in
+- A patch that breaks the file, token and KV-cache rules above or the size limits in
   `/frontier/task/README.md`, or does not apply, is rejected and scores 0.
 
 ## Workload

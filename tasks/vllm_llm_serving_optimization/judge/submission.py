@@ -29,8 +29,8 @@ REJECTION_CATEGORIES = (
                 r"outside task boundary|unsafe patch path|changed file is outside task "
                 r"boundary|changed file is not allowlisted|only Python source changes are "
                 r"allowed)"), "out_of_scope"),
-    (re.compile(r": (judge/secret environment access|benchmark-specific token) is forbidden \("),
-     "content_policy"),
+    (re.compile(r": (judge/secret environment access|benchmark-specific token|KV-cache dtype "
+                r"change) is forbidden \("), "content_policy"),
     (re.compile(r"(could not determine changed path from patch|patch does not apply cleanly)"),
      "malformed"),
 )
