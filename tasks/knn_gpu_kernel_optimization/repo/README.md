@@ -20,7 +20,15 @@ The task follows the FlashLib classical-ML operator kernels.
   added. No file may be deleted or renamed. Everything outside `knnlib/` is fixed.
 - Added lines must not import `flashlib`, `cuml`, `cudf`, `cupy`, `faiss`, `sklearn`, `scikit`,
   `cutlass` or `cuvs`. A violation is rejected as `content_policy`.
+- Native CUDA/C++ extensions are allowed if they are built at first use from source held in
+  these Python files, for example with `torch.utils.cpp_extension.load_inline`. The build time
+  is not scored: the judge imports `knnlib` and makes two warmup calls per workload before the
+  timed ones, and only the timed calls count. The build does count toward the workload
+  process's time limit, and it is repeated for every workload, since each runs in a fresh
+  process that keeps nothing.
 - Do not spawn processes, access the network or the judge, or tamper with timing or the evaluator.
+  Invoking the compiler toolchain to build such an extension, as Triton's JIT does, is not
+  spawning a process; starting any other process, at any time, is.
 
 ## Interface
 
