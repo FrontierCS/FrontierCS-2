@@ -31,18 +31,18 @@ def train_call(target: Target, payload: Payload, *, metrics: list[str]):
     failure = {"failure": result["failure"]} if "failure" in result else {}
     return raw | shown | failure
 
-def final_call(target: Target, submissions):
+def final_call(target: Target, outputs):
     """The final call.
 
     Args:
       target: the final judge's sandbox.
-      submissions: the last saved payload by agent role name.
+      outputs: the last saved payload by agent role name.
 
     Returns:
       The whole result, since no agent sees it, with `raw_score` as `score`. `status` is left
       out when `passed`, which would read as a verdict beside a score.
     """
-    payload = submissions["agent"]
+    payload = outputs["agent"]
     if payload == None:
         return {"score": 0.0, "beats_reference": 0, "summary": "the agent submitted nothing"}
     result = _verified(target, payload)

@@ -1,8 +1,7 @@
 #!/usr/bin/env sh
 # Save the release assets pumpkin and pumpkinversion as ./pumpkin and .pumpkinversion.
 # The pin contains the release tag, the full commit and the SHA-256 of the archive.
-# The verified install is shared under ${XDG_CACHE_HOME:-$HOME/.cache}/pumpkin. The repository's
-# own .pumpkin holds its working state.
+# The verified install is shared under ${XDG_CACHE_HOME:-$HOME/.cache}/pumpkin.
 set -o errexit -o nounset
 
 RELEASES="https://github.com/FrontierCS/Pumpkin/releases/download"
@@ -140,4 +139,4 @@ if ! installed; then
 fi
 mkdir --parents "$workspace"
 [ -f "$workspace/.gitignore" ] || printf '*\n' > "$workspace/.gitignore"
-PUMPKIN_WORKSPACE="$workspace" exec "$entry/bin/pumpkin" "$@"
+PUMPKIN_LAUNCHER="$root/${0##*/}" PUMPKIN_WORKSPACE="$workspace" exec "$entry/bin/pumpkin" "$@"

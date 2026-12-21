@@ -1,13 +1,12 @@
 """FrontierCS's shared task conventions and `fcs_task`, which writes a task's workflow."""
 
-load("@pumpkin//harness/agy/agy.star", "agy")
-load("@pumpkin//harness/claude_code/claude_code.star", "claude_code")
-load("@pumpkin//harness/codex/codex.star", "codex")
-load("@pumpkin//harness/pi/pi.star", "pi")
-load("@pumpkin//harness/qwen_code/qwen_code.star", "qwen_code")
-load("@pumpkin//harness/zcode/zcode.star", "zcode")
 load("//lib/codex-catalog/entries.star", "codex_entry")
-load("//lib/submit.star", "FINAL_HELP", "submit")
+load("//lib/harness/agy/agy.star", "agy")
+load("//lib/harness/claude_code/claude_code.star", "claude_code")
+load("//lib/harness/codex/codex.star", "codex")
+load("//lib/harness/pi/pi.star", "pi")
+load("//lib/harness/qwen_code/qwen_code.star", "qwen_code")
+load("//lib/harness/zcode/zcode.star", "zcode")
 load("//lib/verify.star", "PAYLOAD", "final_call", "train_call")
 
 # A key of `HARNESSES`, or `reference` to submit the task's reference solution with no model.
@@ -81,6 +80,8 @@ VERIFIER_USER = {"uid": 65532, "gid": 65532}
 
 # The base image's `ubuntu`, which owns /workspace.
 AGENT_USER = {"uid": 1000, "gid": 1000}
+
+FINAL_HELP = "Save or replace your submission. Set finalize=true to lock it and end your work. Returns stored or accepted."
 
 TRAIN_HELP = (
     "Evaluate a submission tar on training workloads. " +
@@ -766,7 +767,7 @@ def fcs_task(
             ),
         }},
     ] + gpu_grants + [
-        {"name": "final", "help": FINAL_HELP, "now": {"body": submit, "payload_max_bytes": submission_max_bytes}},
+        {"name": "final", "help": FINAL_HELP, "output": "submit"},
     ]
     agent_role = agent_role | {"runtime": {"agent": agent_role["runtime"]["agent"] | {"grants": grants}}}
     workflow(

@@ -2,6 +2,7 @@
 """The checks every change must pass: `./ci.py`, from anywhere."""
 
 import argparse
+import os
 import subprocess
 import sys
 import tempfile
@@ -163,17 +164,20 @@ def check_recipes():
         )
 
 
-def check_entries(entries, kind, args=()):
-    # Checked together so that Pumpkin reports every problem in the batch.
-    options = [f"--arg={arg}" for arg in args]
-    details = ", " + " ".join(options) if options else ""
-    print(f"==> pumpkin check, {len(entries)} {kind}{details}", flush=True)
+def check_entries(entries, args):
+    # Check the workflows independently of the developer's providers and model keys.
+    env = os.environ.copy()
+    if not os.path.isabs(env.get("XDG_CACHE_HOME", "")):
+        env["XDG_CACHE_HOME"] = str(Path.home() / ".cache")
+    env.pop("HOME", None)
+
+    options = [word for arg in args for word in ("--arg", arg)]
+    print(f"==> pumpkin check, {len(entries)} tasks, {' '.join(options)}", flush=True)
     result = subprocess.run(
-        [PUMPKIN, "check", *entries, *options], check=False, cwd=ROOT
+        [PUMPKIN, "check", *entries, *options], check=False, cwd=ROOT, env=env
     )
     if result.returncode != 0:
-        scope = args[0] if args else kind
-        raise Failure("pumpkin check found problems, as above, with " + scope)
+        raise Failure(f"pumpkin check failed for {args[0]}")
 
 
 def main():
@@ -185,8 +189,8 @@ def main():
         check_python()
         check_task_python()
         entries = tasks()
-        check_entries(entries, "tasks", CODEX_ARGS)
-        check_entries(entries, "tasks", ["agent=reference"])
+        check_entries(entries, CODEX_ARGS)
+        check_entries(entries, ["agent=reference"])
     except Failure as failure:
         print(f"ci.py: {failure}", file=sys.stderr)
         return 1

@@ -70,74 +70,47 @@ evaluator or the held-out workloads. A run has three parts:
 
 ## Run a task
 
-You need Linux on x86-64 with Git, Git LFS, Python 3, containerd and BuildKit.
+On Linux x86-64, install Git LFS before cloning. The checkout pins its own Pumpkin release.
 
-On first use, `./pumpkin` downloads the Pumpkin release that `.pumpkinversion` pins and checks
-its SHA-256. It needs no root and installs nothing system-wide. What it and a run leave on your
-machine:
-
-- `~/.cache/pumpkin/` (or `$XDG_CACHE_HOME/pumpkin/`): the downloaded release.
-- `.pumpkin/` in this repository, which Git ignores: build state and each run's record.
-- Container images and sandboxes of the tasks you run, in containerd and BuildKit.
-
-You can delete the first two at any time: the next `./pumpkin` downloads the release again.
-Deleting `.pumpkin/` also deletes your run records.
-
-Write `~/.config/pumpkin/pumpkin.toml` so that Pumpkin builds images with BuildKit and runs every
-sandbox on this machine's containerd daemon (with BuildKit's `[worker.containerd]` sharing the
-same namespace):
-
-```toml
-[buildkit]
-host = "unix:///run/buildkit/buildkitd.sock"
-
-[containerd]
-socket = "/run/containerd/containerd.sock"
-namespace = "pumpkin"
-
-[providers.local.containerd]
+```sh
+git clone https://github.com/FrontierCS/FrontierCS-2.git
+cd FrontierCS-2
+git lfs pull
 ```
 
-Then check a task and run it with the reference agent, which submits the task's reference
-solution and needs no model. `<name>` is a directory of `tasks/`:
+The reference agent submits the task's reference solution. This example needs no model.
+Start containerd and BuildKit with its containerd worker in the `pumpkin` namespace and
+put `buildctl` on `PATH`. See `./pumpkin examples containerd.toml` for the socket paths.
 
-```console
-$ git clone https://github.com/FrontierCS/FrontierCS-2.git && cd FrontierCS-2
-$ ./pumpkin check tasks/<name>/task.star --arg agent=reference
-$ ./pumpkin run tasks/<name>/task.star --arg agent=reference --wait
+```sh
+./pumpkin check tasks/batch_local_counting/task.star --arg agent=reference --config "$(./pumpkin examples --path containerd.toml)"
+./pumpkin run tasks/batch_local_counting/task.star --arg agent=reference --config "$(./pumpkin examples --path containerd.toml)" --wait
 ```
 
-The run's summary gives its `score` and the path of its record.
-`./pumpkin view --runs .pumpkin/runs` serves the records to your browser.
+The summary shows the final `score` and the run record's path. Use a different
+`tasks/<name>/task.star` to try another task. Some judges need a model even for a
+reference run. Tasks that require a GPU or a specific CPU model need a suitable provider.
 
-To run a harness, add an upstream that serves its model to `pumpkin.toml`, as
-`./pumpkin help config` describes, and name both. `HARNESSES` in `lib/fcs.star` lists the
-harnesses:
+To run a model agent, configure a provider or controller and a model upstream in
+`~/.config/pumpkin/pumpkin.toml`. Choose a harness from `HARNESSES` in `lib/fcs.star`
+and a model served by your upstream.
 
-```console
-$ ./pumpkin run tasks/<name>/task.star --arg agent=codex --arg model=gpt-6.1-terra --wait
+```sh
+./pumpkin run tasks/batch_local_counting/task.star --arg agent=codex --arg model=gpt-6.1-terra --wait
 ```
 
-A task whose judges call a model needs such an upstream even for the reference agent. A task that
-needs a GPU or a particular CPU model does not run on local containerd: it needs EC2 or Modal.
-`run` refuses a task that the configured providers cannot place, and says what is missing.
-
-Pumpkin's guides cover the rest: [running and following runs][running], [models and
-upstreams][models], [providers][providers] and [reading a run's record][record]. They describe
-Pumpkin's latest release; `./pumpkin --help` describes the one pinned here.
+Run `./pumpkin docs` for the guides shipped with this checkout's release. Start with
+`./pumpkin docs configuration#examples` for setup, `./pumpkin docs models#upstreams-and-prices`
+for models and `./pumpkin docs record` for results.
 
 [pumpkin]: https://github.com/FrontierCS/Pumpkin
-[running]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/running.md
-[models]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/models.md
-[providers]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/providers.md
-[record]: https://github.com/FrontierCS/Pumpkin/blob/main/docs/record.md
 
 ## What is in the repository
 
 - `tasks/<name>/`: one task: its `task.star`, the repository the agent starts from (`repo/`), its
   judge and datasets, and the recipes of its images.
 - `lib/`: what the tasks share. `fcs.star` holds FrontierCS's conventions and `fcs_task`, which
-  each `task.star` calls.
+  each `task.star` calls. `lib/harness/` pins the agent tools independently of Pumpkin.
 - `shared/`: the verifier components that the image recipes copy.
 - `fetch/`: the helpers that recipes run to fetch what a digest pins.
 - `pumpkin`, `.pumpkinversion`, `PUMPKIN.star`: the launcher, the release it runs, and the root of
